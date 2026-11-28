@@ -281,6 +281,7 @@ function update(data, changed) {
 function listen(id) {
   if (events) events.close();
   events = new EventSource(`/api/visits/${encodeURIComponent(id)}/events`);
+  events.addEventListener("position", (message) => { if (current && current.id === id) $("twin").setMarker?.(JSON.parse(message.data)); });
   events.addEventListener("result", async (message) => {
     const event = JSON.parse(message.data);
     if (live || !current || current.id !== id || event.version <= current.version) return;

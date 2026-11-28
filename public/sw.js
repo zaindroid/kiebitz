@@ -1,8 +1,8 @@
 // Service worker: keeps the app shell, so the installer view opens with the network off.
 // Pages, scripts and styles are fetched from the network when it is there (and the copy is refreshed);
 // without it the kept copy is served. Requests to the API are never answered from here.
-const CACHE = "kiebitz-shell-1";
-const SHELL = ["/visit.html", "/visit.css", "/styles.css", "/visit.js", "/dom.js", "/open.js", "/audio.js", "/providers.js", "/queue.js", "/lib/checklist.mjs"];
+const CACHE = "kiebitz-shell-2";
+const SHELL = ["/visit.html", "/visit.css", "/styles.css", "/visit.js", "/dom.js", "/open.js", "/audio.js", "/providers.js", "/queue.js", "/where.js", "/map.js", "/pose.js", "/lib/checklist.mjs"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));

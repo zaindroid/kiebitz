@@ -201,16 +201,25 @@ export function roomsFromWalls({ width, height, polygons, dark = [] }, { cells =
     const x0 = Math.max(0, Math.floor(Math.min(...xs) / sx)), x1 = Math.min(W - 1, Math.ceil(Math.max(...xs) / sx)), y0 = Math.max(0, Math.floor(Math.min(...ys) / sy)), y1 = Math.min(H - 1, Math.ceil(Math.max(...ys) / sy));
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (inside([(x + 0.5) * sx, (y + 0.5) * sy], poly)) wall[y * W + x] = 1;
   }
+  return roomsFromGrid({ wall, W, H, sx, sy }, { gapMax: Math.round(W * doorShare), minShare, maxRooms, edgeIsWall: true });
+}
+
+/**
+ * Rooms from a grid of wall cells (1 = wall), whatever the grid was made from: a traced plan or a 3D scan.
+ * `sx` and `sy` are the size of one cell. With `edgeIsWall` the edge of the grid closes rooms off (a plan cut
+ * at its outer walls); without it, a space that reaches the edge is the outside and is not a room (a scan).
+ */
+export function roomsFromGrid({ wall, W, H, sx, sy }, { gapMax = Math.round(W * 0.14), minShare = 0.012, maxRooms = 24, edgeIsWall = true } = {}) {
   // how thick a wall is, in cells: the usual length of the short runs of wall cells
   const runs = [];
   for (let y = 0; y < H; y += 3) { let n = 0; for (let x = 0; x <= W; x++) { if (x < W && wall[y * W + x]) n++; else { if (n) runs.push(n); n = 0; } } }
   runs.sort((a, b) => a - b);
-  const thick = Math.max(2, runs[Math.floor(runs.length * 0.3)] || 3), gapMax = Math.round(W * doorShare), reach = thick * 3;
+  const thick = Math.max(2, runs[Math.floor(runs.length * 0.3)] || 3), reach = thick * 3;
   // close door openings: a gap in a wall, with the same wall running on for a while on both sides of it
   const closed = wall.slice();
   const closeLine = (len, at) => {
     // a wall that stops just short of the edge of the picture runs on to the edge: the plan was cut at its outer walls
-    const edge = Math.round(len * 0.05);
+    const edge = edgeIsWall ? Math.round(len * 0.05) : 0;
     let lo = 0; while (lo < len && !at(lo)) lo++;
     if (lo > 0 && lo <= edge) { let end = lo; while (end + 1 < len && at(end + 1)) end++; if (end - lo + 1 >= reach) for (let k = 0; k < lo; k++) at(k, true); }
     let hi = len - 1; while (hi >= 0 && !at(hi)) hi--;
@@ -251,6 +260,7 @@ export function roomsFromWalls({ width, height, polygons, dark = [] }, { cells =
   const out = [];
   rooms.forEach((cellsOf, index) => {
     if (cellsOf.length < W * H * minShare) return;
+    if (!edgeIsWall && cellsOf.some((c) => { const x = c % W, y = (c - x) / W; return x === 0 || y === 0 || x === W - 1 || y === H - 1; })) return; // the outside
     // walk round the outside of the room along the edges of its cells
     const id = index + 1, isIn = (x, y) => x >= 0 && y >= 0 && x < W && y < H && label[y * W + x] === id, edges = new Map();
     for (const c of cellsOf) {

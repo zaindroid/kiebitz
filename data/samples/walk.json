@@ -1,0 +1,23 @@
+{
+ "name": "Sample walk through the sample plan",
+ "speed": 0.9,
+ "note": "Points are fractions across the plan: u from the left, v from the back. The walk goes Hall, Boiler room, Kitchen, Living room, Hall, Stairs, through the doors.",
+ "waypoints": [
+  { "u": 0.55, "v": 0.86 },
+  { "u": 0.46, "v": 0.78 },
+  { "u": 0.34, "v": 0.78 },
+  { "u": 0.2, "v": 0.8, "pause": 1.5 },
+  { "u": 0.16, "v": 0.62 },
+  { "u": 0.16, "v": 0.46 },
+  { "u": 0.2, "v": 0.28, "pause": 1.5 },
+  { "u": 0.34, "v": 0.24 },
+  { "u": 0.46, "v": 0.24 },
+  { "u": 0.62, "v": 0.2, "pause": 1.5 },
+  { "u": 0.58, "v": 0.36 },
+  { "u": 0.58, "v": 0.52 },
+  { "u": 0.6, "v": 0.7 },
+  { "u": 0.68, "v": 0.7 },
+  { "u": 0.8, "v": 0.7 },
+  { "u": 0.87, "v": 0.76, "pause": 1 }
+ ]
+}

@@ -19,6 +19,7 @@ import { buildTwin } from "./twin/build-twin.mjs";
 import { planPins, suggestCorners } from "./core/pins.mjs";
 import { nodeVectoriser } from "./core/vector.mjs";
 import { createRunLog } from "./core/runlog.mjs";
+import { createPositions, locate, outlineOf, SOURCES } from "./core/position.mjs";
 import { scoreVisit } from "./core/score.mjs";
 import { createEngine } from "./core/engine.mjs";
 import { checkUpload, LIMITS } from "./core/uploads.mjs";
@@ -54,7 +55,8 @@ export function createLimiter({ windowMs = 60000, now = () => Date.now() } = {})
   };
 }
 // POST requests a minute, per IP. The routes that send a text message or check a code are much tighter.
-export const LIMITS_PER_MINUTE = { post: 120, code: 6, webhook: 600 };
+// A phone that is being tracked reports where it is a few times a second, so positions have their own count.
+export const LIMITS_PER_MINUTE = { post: 120, code: 6, webhook: 600, position: 900 };
 
 /** The whole request body, or a 413 as soon as it grows past the limit. */
 export function readBody(req, limit) {
@@ -102,6 +104,8 @@ export function createApp({ decide, generate = null, listen = null, speak = null
   const keys = new Map();
   if (existsSync(answersDir)) for (const f of readdirSync(answersDir).filter((f) => f.endsWith(".json"))) { try { const key = JSON.parse(readFileSync(join(answersDir, f), "utf8")); if (key.visit) keys.set(key.visit, key); } catch { /* a broken key is left out */ } }
   const lives = new Map(); // visit id -> promise of its live steps, worked out once
+  const positions = createPositions();
+  const hazardsOf = (visit) => { const data = engine.peek(visit.id); return data ? planPins({ figure: visit.plan.figure, result: data.result, manual: visit.plan.manual }).hazards : []; };
   const links = createLinks({ store, verifier: verifier || createVerifier({}) });
   /** What the homeowner is asked for: the required photo slots that are still open, with why. */
   const wanted = (data) => Object.values(data.result.slots || {}).filter((slot) => !slot.hidden && slot.required && slot.state !== "filled")
@@ -251,8 +255,9 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const write = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       write("hello", { version: engine.peek(id)?.version || 0 });
       const off = engine.subscribe(id, (event) => write("result", event));
+      const offPosition = positions.subscribe(id, (position) => write("position", position || { cleared: true }));
       const beat = setInterval(() => res.write(": still here\n\n"), 25000);
-      req.on("close", () => { off(); clearInterval(beat); });
+      req.on("close", () => { off(); offPosition(); clearInterval(beat); });
     }],
     // the floor plan: a photo, its four corners, the flattened picture, and the 3D model made from it
     ["POST", /^\/api\/visits\/([a-z0-9-]+)\/plan\/photo$/, async (req, res, [id]) => {
@@ -279,7 +284,8 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const visit = store.get(id);
       if (!visit.plan) return send(res, 200, { has: false });
       const { result } = await engine.get(id);
-      send(res, 200, { has: true, rooms: visit.plan.figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })), ...planPins({ figure: visit.plan.figure, result, manual: visit.plan.manual }) });
+      send(res, 200, { has: true, source: visit.plan.source || "plan", rooms: visit.plan.figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })), outline: outlineOf(visit.plan.figure),
+        ...planPins({ figure: visit.plan.figure, result, manual: visit.plan.manual }), position: positions.get(id) });
     }],
     ["POST", /^\/api\/visits\/([a-z0-9-]+)\/plan\/pin$/, async (req, res, [id]) => { // a pin placed by hand: {id, x, y} with x and y from 0 to 1 across the plan
       const visit = store.get(id), json = await readJson(req, 4096);
@@ -288,6 +294,23 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       if (!thing || !Number.isFinite(json.x) || !Number.isFinite(json.y)) throw fail(400, "A pin needs an item of the checklist and a place on the plan.");
       store.update(id, { plan: { ...visit.plan, manual: { ...visit.plan.manual, [json.id]: { x: json.x, y: json.y } } } });
       send(res, 200, planPins({ figure: visit.plan.figure, result, manual: store.get(id).plan.manual }));
+    }],
+    // where the person is on the plan, live. In metres ({x, y}) or as fractions across the plan ({u, v}).
+    ["POST", /^\/api\/visits\/([a-z0-9-]+)\/position$/, async (req, res, [id]) => {
+      const visit = store.get(id), json = await readJson(req, 2048);
+      if (!visit.plan) throw fail(404, "This visit has no floor plan yet.");
+      if (json.clear === true) { positions.clear(id); return send(res, 200, { cleared: true }); }
+      const size = outlineOf(visit.plan.figure), num = (v) => typeof v === "number" && Number.isFinite(v);
+      const x = num(json.x) ? json.x : num(json.u) ? json.u * size.width : NaN, y = num(json.y) ? json.y : num(json.v) ? json.v * size.depth : NaN;
+      if (!num(x) || !num(y)) throw fail(400, "A position needs x and y in metres, or u and v from 0 to 1 across the plan.");
+      const heading = num(json.heading_deg) ? +(((json.heading_deg % 360) + 360) % 360).toFixed(1) : null;
+      const where = positions.set(id, { ...locate(visit.plan.figure, hazardsOf(visit), x, y), heading_deg: heading, source: SOURCES.includes(json.source) ? json.source : "tap", accuracy: num(json.accuracy) ? +Math.max(0, json.accuracy).toFixed(2) : null });
+      send(res, 200, where);
+    }],
+    ["GET", /^\/api\/visits\/([a-z0-9-]+)\/position$/, async (req, res, [id]) => { store.get(id); send(res, 200, positions.get(id)); }],
+    ["GET", /^\/api\/samples\/walk$/, async (req, res) => {
+      const file = join(samplesDir, "walk.json");
+      send(res, 200, existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { steps: [] });
     }],
     ["GET", /^\/api\/visits\/([a-z0-9-]+)\/twin$/, async (req, res, [id]) => {
       const visit = store.get(id);
@@ -409,7 +432,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
         if (!held || !sameSecret(held, accessKey)) { req.resume(); return send(res, 401, "Open this app with your access link.", "text/plain; charset=utf-8"); }
       }
       if (req.method === "POST") {
-        const group = url.pathname.startsWith("/webhooks/") ? "webhook" : /^\/api\/h\/[^/]+\/(code|verify)$/.test(url.pathname) ? "code" : "post";
+        const group = url.pathname.startsWith("/webhooks/") ? "webhook" : /^\/api\/h\/[^/]+\/(code|verify)$/.test(url.pathname) ? "code" : /^\/api\/visits\/[^/]+\/position$/.test(url.pathname) ? "position" : "post";
         const wait = limiter(ipOf(req), group, { ...LIMITS_PER_MINUTE, ...perMinute }[group]);
         if (wait) {
           req.resume(); // the body is not read

@@ -7,8 +7,9 @@ import { record, play, stopPlaying } from "./audio.js";
 import { net, call, abilities } from "./providers.js";
 import { queue, saved, drain } from "./queue.js";
 import { visibility } from "/lib/checklist.mjs";
+import { mountWhere } from "./where.js";
 
-let data = null, events = null, waiting = [], flushing = false;
+let data = null, events = null, waiting = [], flushing = false, where = null;
 const local = new Map(); // thing id -> what happened to it on this screen: {note, preview, busy, done}
 const visitId = () => $("visit").value;
 const fileUrl = (file) => `/api/visits/${encodeURIComponent(data.id)}/files/${encodeURIComponent(file)}`;
@@ -298,7 +299,8 @@ async function refresh() {
 function listen(id) {
   if (events) events.close();
   events = new EventSource(`/api/visits/${encodeURIComponent(id)}/events`);
-  events.addEventListener("result", () => refresh().catch(() => {}));
+  events.addEventListener("result", () => { refresh().catch(() => {}); where?.refresh(); });
+  events.addEventListener("position", (message) => where?.onPosition(JSON.parse(message.data)));
 }
 
 async function open(id) {
@@ -308,6 +310,8 @@ async function open(id) {
   history.replaceState(null, "", `?visit=${encodeURIComponent(id)}`);
   try { await refresh(); } catch (error) { $("verdict").replaceChildren(el("h2", { text: "This visit could not be read." }), el("div", { class: "sub", text: error.message })); return; }
   listen(id);
+  where?.stop();
+  where = await mountWhere($("where"), id); // the map, when this visit has a floor plan or a scan
 }
 
 (async () => {

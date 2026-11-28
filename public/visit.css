@@ -51,3 +51,8 @@ label.btn.act:focus-within{outline:2px solid var(--pick);outline-offset:2px}
 .card.waiting{border-color:#e6c36a}
 .foot{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .foot .btn{min-height:40px}
+.where{padding:0 14px}
+.where .part{margin-top:14px}
+.map-box{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#f3f3ef}
+.map{display:block;touch-action:manipulation;cursor:crosshair}
+.where .note{margin:8px 0 2px;min-height:1.2em}
