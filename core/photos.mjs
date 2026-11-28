@@ -100,50 +100,72 @@ export const loosePhotos = (photos) => photos.filter((ph) => !ph.slot).map((ph) 
 
 /**
  * Printed values against said values. Changes `tasks` and `facts` in place and returns the conflicts.
- *   said and shown agree   -> the task is marked confirmed, with the photo
- *   said and shown differ  -> the task becomes unclear and lists both, the line and the photo
- *   only shown             -> the value is kept, with the photo as its evidence
+ *   said and shown agree      -> the task is marked confirmed, with the photo
+ *   said and shown differ     -> the task becomes unclear; the conflict lists every photo that disagrees
+ *   photos differ from each other -> a conflict of its own, whatever was said
+ *   only shown, photos agree  -> the value is kept, with the photo as its evidence
  */
 export function compareShown({ tasks, facts, photos }) {
   const conflicts = [];
   const textTasks = (pattern) => Object.values(tasks).filter((t) => t.kind === "text" && pattern.test(t.label));
-  const apply = (targets, shown, photo, same) => {
-    if (!shown) return;
-    const said = targets.filter((t) => t.said ?? (t.state === "filled" && !t.fromPhoto));
-    if (said.some((t) => same(t.said ?? t.value, shown))) {
-      for (const t of said.filter((t) => same(t.said ?? t.value, shown))) t.confirmedBy = { file: photo.file, sourceId: photo.sourceId, shown };
-      return;
-    }
-    for (const t of targets) {
-      if (t.confirmedBy) continue; // another photo already agrees with what was said: this is a second meter
-      if (t.state === "filled" && !t.fromPhoto) { // said one thing, the photo shows another
-        t.said = t.value;
-        t.state = "unclear";
-        t.candidates = [{ value: t.said, valueLabel: t.said, p: t.confidence, from: "conversation" }, { value: shown, valueLabel: shown, p: 1, from: "photo" }];
-        t.shown = { value: shown, file: photo.file, sourceId: photo.sourceId };
-        conflicts.push({ id: t.id, label: t.label, said: t.said, shown, file: photo.file, line: t.evidence[0] ? { timeSeconds: t.evidence[0].timeSeconds, speaker: t.evidence[0].speaker, text: t.evidence[0].text } : null });
-      } else if (t.state === "missing") { // nobody said it; the photo shows it
-        Object.assign(t, { state: "filled", value: shown, valueLabel: shown, confidence: 1, fromPhoto: true, shown: { value: shown, file: photo.file, sourceId: photo.sourceId } });
-      }
-    }
-  };
   const sameCode = (a, b) => squash(a).includes(squash(b)) || squash(b).includes(squash(a));
   const sameReading = (a, b) => wholeReading(a) !== "" && wholeReading(a) === wholeReading(b);
+  const numbers = (text) => (String(text).match(/\d+(?:[.,]\d+)?/g) || []).map((n) => n.replace(",", "."));
+
+  // every printed value that was read, grouped by what it is compared with
+  const groups = new Map();
+  const add = (key, targets, noun, same, value, photo, more = {}) => {
+    if (!value || !targets.length) return;
+    if (!groups.has(key)) groups.set(key, { key, targets, noun, same, shown: [] });
+    groups.get(key).shown.push({ value, file: photo.file, sourceId: photo.sourceId, agrees: (said) => same(said, value), ...more });
+  };
   for (const photo of photos.filter((ph) => ph.usable && ph.read)) {
     const v = photo.read.values;
     if (photo.read.kind === "meter") {
       // two meters in one house are both "the meter number": agreeing with either one is a confirmation
-      apply(textTasks(/meter number/i).filter((t) => !/cabinet/i.test(t.label)), v.meterNumber, photo, sameCode);
-      if (facts.meter_reading) apply([facts.meter_reading], v.reading180, photo, sameReading);
-      if (facts.feed_in_reading) apply([facts.feed_in_reading], v.reading280, photo, sameReading);
+      add("meter number", textTasks(/meter number/i).filter((t) => !/cabinet/i.test(t.label)), "meter numbers", sameCode, v.meterNumber, photo);
+      add("reading", [facts.meter_reading].filter(Boolean), "readings", sameReading, v.reading180, photo, { meter: v.meterNumber });
+      add("feed-in reading", [facts.feed_in_reading].filter(Boolean), "readings", sameReading, v.reading280, photo, { meter: v.meterNumber });
     } else if (photo.read.kind === "cabinet") {
-      apply(textTasks(/cabinet number/i), v.cabinetNumber, photo, sameCode);
-    } else if (photo.read.kind === "nameplate" && facts.heating_nameplate) {
+      add("cabinet number", textTasks(/cabinet number/i), "cabinet numbers", sameCode, v.cabinetNumber, photo);
+    } else if (photo.read.kind === "nameplate") {
       const shown = [v.maker, v.model, v.year, v.powerKw && `${String(v.powerKw).replace(/\s*kw$/i, "")} kW`].filter(Boolean).join(", ");
       // the plate agrees when the year and the power that were said are the ones printed
-      const numbers = (text) => (String(text).match(/\d+(?:[.,]\d+)?/g) || []).map((n) => n.replace(",", "."));
-      const same = (said) => [v.year, v.powerKw].filter(Boolean).every((n) => numbers(said).includes(numbers(n)[0]));
-      apply([facts.heating_nameplate], shown, photo, same);
+      add("nameplate", [facts.heating_nameplate].filter(Boolean), "nameplates", (a, b) => squash(a) === squash(b), shown, photo,
+        { agrees: (said) => [v.year, v.powerKw].filter(Boolean).every((n) => numbers(said).includes(numbers(n)[0])) });
+    }
+  }
+
+  const lineOf = (t) => (t.evidence[0] ? { timeSeconds: t.evidence[0].timeSeconds, speaker: t.evidence[0].speaker, text: t.evidence[0].text } : null);
+  for (const g of groups.values()) {
+    // the different values the photos show, each with the photos that show it
+    const distinct = [];
+    for (const s of g.shown) { const hit = distinct.find((d) => g.same(d.value, s.value)); if (hit) hit.photos.push(s); else distinct.push({ value: s.value, photos: [s] }); }
+    const said = g.targets.filter((t) => t.state === "filled" && !t.fromPhoto);
+    // photos that agree with nothing that was said
+    const apart = g.shown.filter((s) => !said.some((t) => s.agrees(t.value)));
+    for (const t of said) {
+      const agreeing = g.shown.find((s) => s.agrees(t.value));
+      if (agreeing) { t.confirmedBy = { file: agreeing.file, sourceId: agreeing.sourceId, shown: agreeing.value }; continue; }
+      if (!apart.length) continue; // the photos agree with another thing that was said, such as the second meter's number
+      const values = distinct.filter((d) => d.photos.some((s) => apart.includes(s))).map((d) => d.value);
+      t.said = t.value;
+      t.state = "unclear";
+      t.candidates = [{ value: t.said, valueLabel: t.said, p: t.confidence, from: "conversation" }, ...values.map((value) => ({ value, valueLabel: value, p: 1, from: "photo" }))];
+      t.shown = { value: values.join(" and "), file: apart[0].file, sourceId: apart[0].sourceId };
+      conflicts.push({ id: t.id, label: t.label, said: t.said, shown: values.join(" and "), file: apart[0].file, photos: apart.map((s) => ({ shown: s.value, file: s.file })), line: lineOf(t),
+        text: `said ${t.said}, the ${apart.length > 1 ? "photos show" : "photo shows"} ${values.join(" and ")}` });
+    }
+    if (distinct.length === 1) { // nobody said it; the photos show it, and they agree
+      const first = distinct[0].photos[0];
+      for (const t of g.targets) if (t.state === "missing") Object.assign(t, { state: "filled", value: first.value, valueLabel: first.value, confidence: 1, fromPhoto: true, shown: { value: first.value, file: first.file, sourceId: first.sourceId } });
+    }
+    // photos of the same thing that show different values. Two meter numbers are two meters, and readings
+    // on photos that show different meter numbers belong to different meters: neither is a contradiction.
+    const twoMeters = g.key === "meter number" || (distinct.length > 1 && distinct.every((d) => d.photos[0].meter) && new Set(distinct.map((d) => squash(d.photos[0].meter))).size === distinct.length);
+    if (distinct.length > 1 && !twoMeters) {
+      conflicts.push({ id: g.targets[0].id, kind: "photos", label: g.targets[0].label, said: null, shown: distinct.map((d) => d.value).join(" and "), file: distinct[0].photos[0].file,
+        photos: distinct.map((d) => ({ shown: d.value, file: d.photos[0].file })), line: null, text: `two photos show different ${g.noun}: ${distinct.map((d) => d.value).join(" and ")}` });
     }
   }
   return conflicts;

@@ -188,7 +188,7 @@ function renderVerdict(data) {
   if (said.length) box.append(el("ul", null, said.map((b) => el("li", null, link(b.id, b.label), ` (${b.state === "missing" ? "not mentioned" : "unclear"})`))));
   if (shots.length) box.append(el("div", { class: "sub" }, `${shots.length} required photo${shots.length === 1 ? " is" : "s are"} missing: `,
     shots.map((b, i) => [i ? "; " : "", link(b.id, b.label.split(": ").pop()), b.state === "photo rejected" ? " (rejected)" : ""])));
-  for (const c of v.conflicts || []) box.append(el("div", { class: "sub clash" }, el("b", { text: `${c.label}: ` }), `said ${c.said}, the photo shows ${c.shown}. `,
+  for (const c of v.conflicts || []) box.append(el("div", { class: "sub clash" }, el("b", { text: `${c.label}: ` }), `${c.text || `said ${c.said}, the photo shows ${c.shown}`}. `,
     c.line ? el("button", { class: "link", type: "button", onclick: () => showLine(c.line.timeSeconds), text: "Show the line" }) : null, " ",
     data.id ? el("a", { class: "link", href: fileUrl(data, c.file), target: "_blank", rel: "noopener", text: "Open the photo" }) : null));
   if (v.risks?.length) box.append(el("div", { class: "sub" }, "Seen in the photos: ", v.risks.map((r, i) => [i ? "; " : "", link(r.id, r.text)])));

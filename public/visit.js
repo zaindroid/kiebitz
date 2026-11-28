@@ -258,7 +258,7 @@ function draw() {
   const box = $("verdict");
   box.replaceChildren(el("h2", { text: v.ready ? "Nothing would bring you back." : `${plural(v.blockers.length, "thing", "things")} would bring you back.` }),
     el("div", { class: "sub", text: [plural(required.filter((t) => t.kind !== "photo").length, "answer", "answers"), plural(required.filter((t) => t.kind === "photo").length, "photo", "photos"), plural(signs.length, "signature", "signatures")].join(", ") + " open." }),
-    ...(v.conflicts || []).map((c) => el("div", { class: "sub clash", text: `${c.label}: said ${c.said}, the photo shows ${c.shown}.` })),
+    ...(v.conflicts || []).map((c) => el("div", { class: "sub clash", text: `${c.label}: ${c.text || `said ${c.said}, the photo shows ${c.shown}`}.` })),
     data.stale ? el("div", { class: "sub", text: "As of the last time this phone was online." }) : "");
   box.dataset.state = v.ready ? "ready" : "blocked";
 

@@ -53,7 +53,7 @@ export function verdictSpeech(result, max = 1400) {
   const out = [v.ready ? "Nothing would bring you back." : `${v.blockers.length} ${v.blockers.length === 1 ? "thing" : "things"} would bring you back.`];
   if (said.length) out.push(`Still to ask: ${list(said, 5)}.`);
   if (shots.length) out.push(`Photos still needed: ${list(shots, 5)}.`);
-  for (const c of (v.conflicts || []).slice(0, 2)) out.push(`${c.label.replace(/\s*\(.*\)$/, "")}: you said ${c.said}, the photo shows ${c.shown}.`);
+  for (const c of (v.conflicts || []).slice(0, 2)) out.push(`${c.label.replace(/\s*\(.*\)$/, "")}: ${(c.text || `said ${c.said}, the photo shows ${c.shown}`).replace(/^said /, "you said ")}.`);
   if (v.toConfirm?.length) out.push(`Please confirm: ${list(v.toConfirm, 3)}.`);
   return out.join(" ").slice(0, max);
 }

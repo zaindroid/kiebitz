@@ -44,7 +44,7 @@ test("printed against said: equal confirms, different is a conflict with the lin
   assert.equal(tasks.no.state, "filled");
   assert.equal(facts.meter_reading.state, "unclear");
   assert.deepEqual(facts.meter_reading.candidates.map((c) => [c.value, c.from]), [["48213", "conversation"], ["48312.7", "photo"]]);
-  assert.deepEqual(conflicts, [{ id: "meter_reading", label: "Meter reading (1.8.0)", said: "48213", shown: "48312.7", file: "m.jpg", line: { timeSeconds: 12, speaker: "Speaker 1", text: "The reading is 48213." } }]);
+  assert.deepEqual(conflicts, [{ id: "meter_reading", label: "Meter reading (1.8.0)", said: "48213", shown: "48312.7", file: "m.jpg", photos: [{ shown: "48312.7", file: "m.jpg" }], text: "said 48213, the photo shows 48312.7", line: { timeSeconds: 12, speaker: "Speaker 1", text: "The reading is 48213." } }]);
 
   tasks = { no: said("no", "Meter number", null) }; facts = { meter_reading: { ...said("meter_reading", "Meter reading (1.8.0)", "48312"), kind: "fact" } };
   conflicts = compareShown({ tasks, facts, photos: [photo({ meterNumber: "1ITR005", reading180: "048312,7 kWh", reading280: null })] });
@@ -87,4 +87,35 @@ test("server: an uploaded meter photo is compared with what was said", async () 
     assert.equal(after.result.slots["roof-slot"].reason, "Too dark or too bright to read.");
     assert.equal((await t.call(`/api/visits/${id}/photo?slot=nope`, { method: "POST", body: fakePhoto("x"), headers: { "content-type": "image/jpeg" } })).status, 400);
   } finally { await t.close(); }
+});
+
+test("every photo that disagrees is listed, and photos that disagree with each other are a conflict of their own", () => {
+  const line = { timeSeconds: 12, speaker: "Speaker 1", text: "The reading is 48213." };
+  const fact = () => ({ meter_reading: { id: "meter_reading", kind: "fact", label: "Meter reading (1.8.0)", state: "filled", value: "48213", valueLabel: "48213", confidence: 0.9, evidence: [line] } });
+  const photo = (file, reading180, meterNumber = null) => ({ sourceId: file, file, usable: true, read: { kind: "meter", values: { meterNumber, reading180, reading280: null } } });
+
+  let facts = fact();
+  let conflicts = compareShown({ tasks: {}, facts, photos: [photo("a.jpg", "48312.7"), photo("b.jpg", "48312.7"), photo("c.jpg", "27519.4")] });
+  assert.deepEqual(conflicts.map((c) => [c.kind || "said", c.text]), [["said", "said 48213, the photos show 48312.7 and 27519.4"], ["photos", "two photos show different readings: 48312.7 and 27519.4"]]);
+  assert.deepEqual(conflicts[0].photos, [{ shown: "48312.7", file: "a.jpg" }, { shown: "48312.7", file: "b.jpg" }, { shown: "27519.4", file: "c.jpg" }]);
+  assert.deepEqual(conflicts[1].photos, [{ shown: "48312.7", file: "a.jpg" }, { shown: "27519.4", file: "c.jpg" }]);
+  assert.deepEqual(facts.meter_reading.candidates.map((c) => [c.value, c.from]), [["48213", "conversation"], ["48312.7", "photo"], ["27519.4", "photo"]]);
+
+  // one photo agrees with what was said, another does not: confirmed, and the photos still contradict each other
+  facts = fact();
+  conflicts = compareShown({ tasks: {}, facts, photos: [photo("a.jpg", "48213.2"), photo("c.jpg", "27519.4")] });
+  assert.equal(facts.meter_reading.state, "filled");
+  assert.equal(facts.meter_reading.confirmedBy.file, "a.jpg");
+  assert.deepEqual(conflicts.map((c) => c.text), ["two photos show different readings: 48213.2 and 27519.4"]);
+
+  // photos of two different meters show two readings: that is two meters, not a contradiction
+  facts = fact();
+  conflicts = compareShown({ tasks: {}, facts, photos: [photo("a.jpg", "48213", "1ESY111"), photo("c.jpg", "27519.4", "1EMH222")] });
+  assert.deepEqual(conflicts, []);
+
+  // nobody said it and the photos disagree: nothing is filled in from them
+  facts = { meter_reading: { ...fact().meter_reading, state: "missing", value: null, valueLabel: null, evidence: [] } };
+  conflicts = compareShown({ tasks: {}, facts, photos: [photo("a.jpg", "48312.7"), photo("c.jpg", "27519.4")] });
+  assert.equal(facts.meter_reading.state, "missing");
+  assert.equal(conflicts.length, 1);
 });
