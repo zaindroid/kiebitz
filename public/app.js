@@ -190,7 +190,7 @@ function renderVerdict(data) {
     shots.map((b, i) => [i ? "; " : "", link(b.id, b.label.split(": ").pop()), b.state === "photo rejected" ? " (rejected)" : ""])));
   for (const c of v.conflicts || []) box.append(el("div", { class: "sub clash" }, el("b", { text: `${c.label}: ` }), `${c.text || `said ${c.said}, the photo shows ${c.shown}`}. `,
     c.line ? el("button", { class: "link", type: "button", onclick: () => showLine(c.line.timeSeconds), text: "Show the line" }) : null, " ",
-    data.id ? el("a", { class: "link", href: fileUrl(data, c.file), target: "_blank", rel: "noopener", text: "Open the photo" }) : null));
+    data.id ? (c.photos?.length ? c.photos : [{ file: c.file, shown: c.shown }]).map((ph, i, all) => [i ? " " : "", el("a", { class: "link", href: fileUrl(data, ph.file), target: "_blank", rel: "noopener", text: all.length > 1 ? `Photo showing ${ph.shown}` : "Open the photo" })]) : null));
   if (v.risks?.length) box.append(el("div", { class: "sub" }, "Seen in the photos: ", v.risks.map((r, i) => [i ? "; " : "", link(r.id, r.text)])));
   if (data.result.loosePhotos?.length) box.append(el("div", { class: "sub" }, `${data.result.loosePhotos.length} photo${data.result.loosePhotos.length === 1 ? " fits" : "s fit"} no slot: `,
     el("span", { class: "thumbs inline" }, data.result.loosePhotos.map((ph) => [thumb(data, ph, "Photo without a slot"), ph.reason ? el("span", { class: "note bad", text: ph.reason }) : null]))));
