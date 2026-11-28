@@ -49,6 +49,11 @@ Every key is optional: a part whose key is missing says so, and the rest works.
 | `PORT`, `HOST`, `PUBLIC_BASE_URL`, `TRUST_PROXY` | where the app listens and how its links are written |
 | `APP_KEY` | when set, every page and route except the homeowner link and the webhooks needs this key: open the app once with `?key=<value>` |
 
+## For the frontend
+
+`docs/api.md` lists every route with its method, request, a real response, the event stream messages,
+the error format, the upload limits and how the access key works. It is generated, not written by hand.
+
 ## The pages
 
 | Page | For |
@@ -90,6 +95,8 @@ is only paid for once while developing.
         Records the sample conversation in data/samples/conversation/ with Gradium voices.
     node --env-file=.env tools/try-plan.mjs <picture> [width in metres]
         Floor plan picture to SVG, rooms and a figure, without the app.
+    node --env-file=.env tools/make-api-docs.mjs
+        Writes docs/api.md: every route with a request and the response the app really gave.
     node tools/make-scan-sample.mjs
         Writes data/samples/scan.obj, a small house as a 3D mesh, for showing the scan import without a scanner.
     node twin/build-twin.mjs <figure.json> <out.html>
@@ -180,7 +187,13 @@ page shows a "you are here" dot on the 3D model. A position is posted to `POST /
 the room it is in and any marked hazard it is close to. It is kept in memory only and never fills
 anything in the checklist.
 
-The phone can find its position in three ways (`public/locate.js`, arithmetic in `public/pose.js`):
+Without any tracking the app still knows roughly where the installer is. After each new line it asks the
+decision model which room of the plan the conversation is in now, and moves the dot to that room when
+the answer is sure (0.75 or more; `core/whereabouts.mjs`). An accepted photo moves the dot to the pin of
+the slot it filled. Such a position carries its reason, the line or the photo, and it overrides counted
+steps. A hazard within 1.5 m is reported once.
+
+The phone can also find its position itself, in three ways (`public/locate.js`, arithmetic in `public/pose.js`):
 
 | Way | How | Needs |
 | --- | --- | --- |
@@ -189,7 +202,9 @@ The phone can find its position in three ways (`public/locate.js`, arithmetic in
 | tap | a tap on the map | nothing |
 
 Camera and steps need a start: tap the map where you stand, then "Set which way I face" and tap a spot
-in that direction. Walls are not taken into account by the step counter. "Play sample walk" moves the dot
+in that direction. Counted steps only move the dot inside the room it is in; it waits at the wall until a
+line or a photo says which room is next. On an iPhone, Safari asks for "Motion & Orientation Access" when
+"Follow me by my steps" is tapped. "Play sample walk" moves the dot
 through the sample plan without a device (`data/samples/walk.json`).
 
 ## Working offline
@@ -262,6 +277,7 @@ Keys are given at run time; none are in the image.
     core/pins.mjs        pins and hazards on the model, corner suggestion
     core/scan.mjs        3D scans: OBJ and PLY, the wall grid, rooms
     core/position.mjs    where the installer is: room, nearby hazards, live to the pages
+    core/whereabouts.mjs the room from what is said, the place from an accepted photo
     core/runlog.mjs      the run log           core/score.mjs    the score
     core/uploads.mjs     what an upload really is, and the size limits
     twin/plan.mjs        floor plan: warp, SVG cleaning and reading, rooms, figure
