@@ -129,6 +129,12 @@ test("live: a heard answer stays until another is heard or the conversation cont
   assert.equal(gone.tasks.b.value, "z");
   assert.deepEqual(gone.verdict.blockers.map((x) => x.id), ["b"]);
   assert.deepEqual(gone.segments[0].open, ["B"]);
+  // never heard and merely unsure: shown as not heard while the visit runs, as unclear at the end
+  const unsure = () => step({ state: "filled", value: "x" }, { state: "filled", value: "z" });
+  const early = unsure(); early.tasks.c = { id: "c", label: "C", state: "unclear", value: null, candidates: [{ value: "q", p: 0.4 }] };
+  assert.equal(keepHeard({}, early).tasks.c.state, "missing");
+  const end = unsure(); end.tasks.c = { id: "c", label: "C", state: "unclear", value: null, candidates: [{ value: "q", p: 0.4 }] };
+  assert.equal(keepHeard({}, end, true).tasks.c.state, "unclear");
   // a real contradiction turns it unclear, and after that it is open until heard again
   const clash = keepHeard(heard, step({ state: "unclear", value: null, candidates: [{ value: "x", from: "whole conversation" }, { value: "w", from: "one passage" }] }, { state: "filled", value: "z" }));
   assert.equal(clash.tasks.a.state, "unclear");

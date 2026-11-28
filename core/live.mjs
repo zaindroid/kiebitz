@@ -30,14 +30,16 @@ export function changes(before, after) {
  * A conversation only grows, so an answer that was heard cannot become "not mentioned" later, and it does
  * not become unclear just because the model is less sure on the longer text. The last heard answer stays
  * until a different answer is heard or the conversation contradicts itself (two sources named).
- * `heard` carries the last heard answer of every task from step to step.
+ * While the conversation is still going on, "not sure yet" is shown as not heard; only the last step
+ * (`settle`) reports it as unclear. `heard` carries the last heard answer of every task from step to step.
  */
-export function keepHeard(heard, after) {
+export function keepHeard(heard, after, settle = false) {
   const kept = new Set();
   for (const [id, now] of Object.entries(after.tasks)) {
     const old = heard[id];
     const clash = now.state === "unclear" && (now.candidates || []).some((c) => c.from);
     if (old && !clash && now.state !== "filled") { after.tasks[id] = { ...old, hidden: now.hidden }; kept.add(id); }
+    else if (!old && !clash && now.state === "unclear" && !settle) after.tasks[id] = { ...now, state: "missing", value: null, valueLabel: null, candidates: undefined }; // not sure yet is not news
     else if (now.state === "filled") heard[id] = now;
     else if (clash) delete heard[id];
   }
@@ -64,7 +66,7 @@ export async function runLive({ template, transcript, decide, generate = null, o
   const heard = (upTo) => (read ? valuesSoFar(read, upTo ? transcript.segments[upTo - 1].timeSeconds : -1) : null);
   const results = await pool(points.map((upTo) => () => runPrefix({ template, transcript, decide, upTo, options, text: heard(upTo) })), concurrency);
   const answers = {};
-  for (const result of results) keepHeard(answers, result);
+  results.forEach((result, i) => keepHeard(answers, result, i === results.length - 1));
   return points.map((upTo, i) => ({
     upTo, timeSeconds: upTo ? transcript.segments[upTo - 1].timeSeconds : 0,
     result: slim(results[i]), changed: i ? changes(results[i - 1], results[i]) : [],
