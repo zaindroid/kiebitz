@@ -37,6 +37,25 @@ const SECURITY = {
 };
 const fail = (status, message) => Object.assign(new Error(message), { status, plain: true });
 
+/**
+ * A rate limit per IP address: so many requests in each minute, counted separately per group of routes.
+ * Returns a function (ip, group, max) -> seconds to wait, or 0 when the request may go ahead.
+ */
+export function createLimiter({ windowMs = 60000, now = () => Date.now() } = {}) {
+  const seen = new Map(); // "group ip" -> {count, until}
+  const sweep = setInterval(() => { const t = now(); for (const [key, slot] of seen) if (slot.until <= t) seen.delete(key); }, windowMs);
+  sweep.unref?.();
+  return (ip, group, max) => {
+    const key = `${group} ${ip}`, t = now();
+    let slot = seen.get(key);
+    if (!slot || slot.until <= t) seen.set(key, (slot = { count: 0, until: t + windowMs }));
+    slot.count++;
+    return slot.count > max ? Math.max(1, Math.ceil((slot.until - t) / 1000)) : 0;
+  };
+}
+// POST requests a minute, per IP. The routes that send a text message or check a code are much tighter.
+export const LIMITS_PER_MINUTE = { post: 120, code: 6, webhook: 600 };
+
 /** The whole request body, or a 413 as soon as it grows past the limit. */
 export function readBody(req, limit) {
   return new Promise((done, reject) => {
@@ -58,7 +77,7 @@ const readJson = async (req, limit = 256 * 1024) => {
   throw fail(400, "The request is not valid JSON.");
 };
 
-export function createApp({ decide, generate = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", verifier = null, publicBase = "", vectorise = null, runlog = null, answersDir = join(ROOT, "data", "answers"), samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
+export function createApp({ decide, generate = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", verifier = null, publicBase = "", vectorise = null, runlog = null, answersDir = join(ROOT, "data", "answers"), perMinute = LIMITS_PER_MINUTE, trustProxy = false, samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
   const template = JSON.parse(readFileSync(join(dataDir, templateFile), "utf8"));
   const store = createStore({ dir: visitsDir, seedDir: dataDir });
   const items = flatten(template), partIds = new Set(items.filter((i) => i.type === "Image").flatMap((i) => i.parts.map((p) => p.id)));
@@ -365,9 +384,23 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     ["GET", /^\/api\/visit$/, async (req, res, _, url) => send(res, 200, await engine.get(url.searchParams.get("id") || ""))], // older links
   ];
 
+  const limiter = createLimiter();
+  // the address a request comes from. Behind a reverse proxy that is the first entry of X-Forwarded-For,
+  // which is only believed when the server was told it sits behind one (TRUST_PROXY=1).
+  const ipOf = (req) => (trustProxy && String(req.headers["x-forwarded-for"] || "").split(",")[0].trim()) || req.socket.remoteAddress || "unknown";
+
   async function app(req, res) {
     try {
       const url = new URL(req.url, "http://localhost");
+      if (req.method === "POST") {
+        const group = url.pathname.startsWith("/webhooks/") ? "webhook" : /^\/api\/h\/[^/]+\/(code|verify)$/.test(url.pathname) ? "code" : "post";
+        const wait = limiter(ipOf(req), group, { ...LIMITS_PER_MINUTE, ...perMinute }[group]);
+        if (wait) {
+          req.resume(); // the body is not read
+          res.writeHead(429, { ...SECURITY, "content-type": "application/json", "cache-control": "no-store", "retry-after": String(wait) });
+          return res.end(JSON.stringify({ error: "Too many requests. Please wait a moment and try again." }));
+        }
+      }
       if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/webhooks/")) {
         const known = routes.filter(([, pattern]) => pattern.test(url.pathname));
         const route = known.find(([method]) => method === req.method);
@@ -387,7 +420,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     } catch (error) {
       if (res.headersSent) return res.end();
       if (error?.plain) return send(res, error.status || 400, { error: error.message });
-      console.error(error);
+      console.error(error); // the details stay in the server's log; the answer is a plain sentence, never a stack
       send(res, 500, { error: "Something went wrong while working on this request." });
     }
   }
@@ -403,7 +436,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const voice = env.GRADIUM_API_KEY ? { listen: createListener({ apiKey: env.GRADIUM_API_KEY, onCall }).listen, speak: createSpeaker({ apiKey: env.GRADIUM_API_KEY, onCall }).speak } : {};
   const port = Number(env.PORT) || 8787;
   const whatsapp = createWhatsApp({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_WHATSAPP_NUMBER });
-  createServer(createApp({ decide, generate, ...voice, whatsapp, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "",
+  const server = createServer(createApp({ decide, generate, ...voice, whatsapp, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "",
     verifier: createVerifier({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET }), publicBase: env.PUBLIC_BASE_URL || "",
-    vectorise: env.F13_BASE_URL && env.F13_API_KEY ? nodeVectoriser(env, { onCall }).vectorise : null, runlog })).listen(port, "127.0.0.1", () => console.log(`Kiebitz is on http://localhost:${port}`));
+    vectorise: env.F13_BASE_URL && env.F13_API_KEY ? nodeVectoriser(env, { onCall }).vectorise : null, runlog, trustProxy: env.TRUST_PROXY === "1" }));
+  // only this machine can reach it unless HOST says otherwise (the Docker image sets HOST=0.0.0.0)
+  const host = env.HOST || "127.0.0.1";
+  server.requestTimeout = 120000; server.headersTimeout = 20000;
+  server.listen(port, host, () => console.log(`Kiebitz is on http://${host === "127.0.0.1" ? "localhost" : host}:${port}`));
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { runlog.flush().finally(() => process.exit(0)); server.close(); server.closeAllConnections?.(); });
 }
