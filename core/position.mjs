@@ -4,15 +4,16 @@
 // the checklist, and nothing in the checklist is ever filled from it.
 import { inside } from "../twin/plan.mjs";
 
+// what a phone may report itself; "conversation" and "photo" are only ever set by the server (see whereabouts.mjs)
 export const SOURCES = ["tap", "sensors", "xr", "sample"];
+export const NEAR_METRES = 1.5;
 const base = (figure) => figure.parts.find((p) => p.id === "base").solids[0];
 
-/** A point on the plan in metres -> {x, y, room, roomName, near}, kept inside the plan's outline. */
-export function locate(figure, hazards, x, y) {
+/** A point on the plan in metres -> {x, y, room, roomName, near}, kept inside the plan's outline. `near` are the hazards within 1.5 m. */
+export function locate(figure, hazards, x, y, radius = NEAR_METRES) {
   const b = base(figure), px = +Math.min(b.w, Math.max(0, x)).toFixed(2), py = +Math.min(b.d, Math.max(0, y)).toFixed(2);
   const room = figure.parts.find((p) => p.id !== "base" && inside([px, py], p.solids[0].points));
-  const near = (hazards || []).map((h) => ({ id: h.id, text: h.text, distance: +Math.hypot(px - h.x, py - h.y).toFixed(2), r: h.r }))
-    .filter((h) => h.distance <= h.r).map(({ r, ...h }) => h);
+  const near = (hazards || []).map((h) => ({ id: h.id, text: h.text, distance: +Math.hypot(px - h.x, py - h.y).toFixed(2) })).filter((h) => h.distance <= radius);
   return { x: px, y: py, room: room?.id || null, roomName: room?.name || null, near };
 }
 

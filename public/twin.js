@@ -2,7 +2,7 @@
 // the pins and hazards and hears which pin was tapped. Messages are only taken from the app's own origin
 // and only from that frame.
 import { el, api } from "./dom.js";
-import { whereText } from "./map.js";
+import { whereText, reasonText, alertText } from "./map.js";
 
 /** Puts the model into `box` if the visit has a floor plan. `onPin(id)` is called when a pin is tapped. Returns true if shown. */
 export async function mountTwin(box, visitId, onPin) {
@@ -14,11 +14,12 @@ export async function mountTwin(box, visitId, onPin) {
   const frame = el("iframe", { class: "twin-frame", title: "3D model of the house", src: `/api/visits/${encodeURIComponent(visitId)}/twin`, loading: "lazy" });
   const call = (name, args) => frame.contentWindow?.postMessage({ type: "figure.call", name, args }, location.origin);
   const send = (data) => { call("set_pins", { pins: data.pins }); call("set_hazards", { hazards: data.hazards }); };
-  const where = el("div", { class: "note twin-where", "aria-live": "polite" });
+  const where = el("div", { class: "note twin-where", "aria-live": "polite" }), warn = el("div", { class: "risk", role: "alert", hidden: true });
   // the "you are here" dot: where the installer's phone says it is, live
   const mark = (position) => {
     if (position && !position.cleared) call("set_marker", { x: position.x, y: position.y, z: 0.4, ...(position.heading_deg != null ? { heading_deg: position.heading_deg } : {}), label: "Installer" }); else call("clear_marker");
-    where.textContent = whereText(position);
+    where.textContent = [whereText(position), reasonText(position)].filter(Boolean).join(" ");
+    if (position?.alert?.length) { warn.textContent = alertText(position); warn.hidden = false; } else if (position?.cleared) warn.hidden = true;
   };
   frame.addEventListener("load", () => { send(plan); mark(plan.position?.last); });
   if (box.twinListener) removeEventListener("message", box.twinListener);
@@ -31,7 +32,7 @@ export async function mountTwin(box, visitId, onPin) {
   box.replaceChildren(el("h2", { text: "Where things are" }), frame,
     el("div", { class: "twin-pins" }, plan.pins.length ? plan.pins.map((pin) => el("button", { class: `chip pin-${pin.kind}`, type: "button", onclick: () => onPin(pin.id), text: `${pin.label} (${WORD[pin.kind]})` }))
       : el("span", { class: "note", text: "No pins yet. A pin appears when the plan names the room it belongs in." })),
-    plan.hazards.length ? el("div", { class: "note", text: "Marked on the model: " + plan.hazards.map((h) => h.text).join("; ") + "." }) : "", where);
+    plan.hazards.length ? el("div", { class: "note", text: "Marked on the model: " + plan.hazards.map((h) => h.text).join("; ") + "." }) : "", warn, where);
   box.setMarker = mark;
   box.hidden = false;
   box.refreshPins = async () => { try { const next = await api(`/api/visits/${encodeURIComponent(visitId)}/plan`); if (next.has) send(next); } catch { /* keeps the old pins */ } };

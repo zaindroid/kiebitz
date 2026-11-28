@@ -10,6 +10,27 @@ export const headingBetween = (a, b) => turn(Math.atan2(b.x - a.x, -(b.y - a.y))
 /** One step of `stride` metres in the direction of `heading`. */
 export const advance = (at, heading, stride) => ({ x: at.x + Math.sin(heading * RAD) * stride, y: at.y - Math.cos(heading * RAD) * stride });
 
+/** Is the point {x, y} inside the outline [[x, y], ...]? */
+export function insideOutline(point, outline) {
+  let hit = false;
+  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    const [xi, yi] = outline[i], [xj, yj] = outline[j];
+    if (yi > point.y !== yj > point.y && point.x < ((xj - xi) * (point.y - yi)) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
+}
+/** The room of the plan a point is in, or null. `rooms` are [{id, points}]. */
+export const roomAt = (rooms, point) => rooms.find((room) => insideOutline(point, room.points)) || null;
+/**
+ * One step, but never through a wall: a step that would leave the room the person is in is not taken.
+ * Counting steps drifts, and a dot that walks through walls is worse than one that waits at the wall
+ * until a line of the conversation or a photo says which room it is now.
+ */
+export function stepWithin(rooms, at, heading, stride) {
+  const room = roomAt(rooms, at), next = advance(at, heading, stride);
+  return !room || insideOutline(next, room.points) ? next : at;
+}
+
 /** Waypoints given as fractions of the plan -> the positions of someone walking them: [{x, y, heading_deg, t}]. */
 export function walkSteps(waypoints, size, { speed = 0.9, hz = 4 } = {}) {
   const pts = waypoints.map((w) => ({ x: w.u * size.width, y: w.v * size.depth, pause: w.pause || 0 }));

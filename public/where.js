@@ -2,7 +2,7 @@
 // A tap on the map says "I am here"; a second one says which way you face; from there the phone can
 // follow you, with its camera or by counting steps. The sample walk shows the moving dot without a device.
 import { el, api } from "./dom.js";
-import { mountMap, whereText } from "./map.js";
+import { mountMap, whereText, reasonText, alertText } from "./map.js";
 import { walkSteps, headingBetween } from "./pose.js";
 import { can, followSteps, followCamera } from "./locate.js";
 
@@ -18,6 +18,11 @@ export async function mountWhere(box, visitId) {
   if (!plan.has) return null;
 
   const status = el("div", { class: "note", "aria-live": "polite" }), holder = el("div", { class: "map-box" }), tools = el("div", { class: "row" }), hint = el("div", { class: "note" });
+  const why = el("div", { class: "note why-here" }), warn = el("div", { class: "risk", role: "alert", hidden: true });
+  const tell = (position) => {
+    why.textContent = reasonText(position);
+    if (position?.alert?.length) { warn.textContent = alertText(position); warn.hidden = false; }
+  };
   const say = (text) => { status.textContent = text; };
   const last = plan.position?.last;
   const start = { x: last?.x ?? null, y: last?.y ?? null, heading: last?.heading_deg ?? 0 };
@@ -74,7 +79,7 @@ export async function mountWhere(box, visitId) {
     stopWalk(); stopFollowing();
     try {
       const report = (position) => { map.setPosition({ ...position, room: null }); send(position); };
-      following = kind === "camera" ? await followCamera(start, report, { overlay: box, onEnd: () => { following = null; buttons(); } }) : await followSteps(start, plan.outline, report);
+      following = kind === "camera" ? await followCamera(start, report, { overlay: box, onEnd: () => { following = null; buttons(); } }) : await followSteps(start, plan.outline, report, { rooms: plan.outline.rooms });
       hint.textContent = kind === "camera" ? "Following you with the camera. Hold the phone up as you walk." : "Following you by your steps. Hold the phone in front of you, pointing where you walk.";
     } catch (error) { following = null; hint.textContent = error.message || "The phone could not be followed."; }
     buttons();
@@ -94,13 +99,21 @@ export async function mountWhere(box, visitId) {
       !following ? button("Hide me", () => { stopWalk(); start.x = start.y = null; send({ clear: true }); buttons(); }) : null);
   }
   buttons();
-  box.replaceChildren(el("h2", { class: "part", text: "Where you are" }), holder, status, hint, tools);
+  tell(last);
+  box.replaceChildren(el("h2", { class: "part", text: "Where you are" }), holder, warn, status, why, hint, tools);
   box.hidden = false;
   map.redraw();
 
   return {
     plan, map,
-    onPosition(position) { map.setPosition(position); say(whereText(position) || "Tap the map where you are standing."); },
+    onPosition(position) {
+      map.setPosition(position);
+      say(whereText(position) || "Tap the map where you are standing.");
+      tell(position);
+      if (position?.cleared) warn.hidden = true;
+      // what was said or photographed knows better than counted steps: the step counter goes on from there
+      if (position && ["conversation", "photo"].includes(position.source)) { start.x = position.x; start.y = position.y; following?.moveTo?.(position); }
+    },
     async refresh() { try { const next = await api(`/api/visits/${encodeURIComponent(visitId)}/plan`); if (next.has) map.setPins(next.pins); } catch { /* keeps the old pins */ } },
     stop() { stopWalk(); stopFollowing(); map.stop(); },
   };

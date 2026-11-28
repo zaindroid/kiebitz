@@ -75,6 +75,15 @@ export function mountMap(box, outline, { onTap = null, height = 300 } = {}) {
   };
 }
 
+/** Why the dot is where it is: the line that was heard or the photo that was taken. Empty for a tap or the sensors. */
+export function reasonText(position) {
+  const r = position?.reason;
+  if (!r) return "";
+  return r.kind === "line" ? `Heard: "${r.text}"` : r.kind === "photo" ? `From the photo for "${r.slot}".` : "";
+}
+/** A hazard that has just come within reach. It is reported once. */
+export const alertText = (position) => (position?.alert?.length ? `Careful here: ${position.alert.map((h) => h.text).join("; ")}.` : "");
+
 /** One line saying where the person is and what is near them. */
 export function whereText(position) {
   if (!position || position.cleared) return "";

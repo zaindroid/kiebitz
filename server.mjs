@@ -21,6 +21,7 @@ import { nodeVectoriser } from "./core/vector.mjs";
 import { createRunLog } from "./core/runlog.mjs";
 import { createPositions, locate, outlineOf, SOURCES } from "./core/position.mjs";
 import { scanFigure, SCAN_MAX } from "./core/scan.mjs";
+import { roomFromTalk, pinOfPhoto } from "./core/whereabouts.mjs";
 import { scoreVisit } from "./core/score.mjs";
 import { createEngine } from "./core/engine.mjs";
 import { checkUpload, LIMITS } from "./core/uploads.mjs";
@@ -107,6 +108,33 @@ export function createApp({ decide, generate = null, listen = null, speak = null
   const lives = new Map(); // visit id -> promise of its live steps, worked out once
   const positions = createPositions();
   const hazardsOf = (visit) => { const data = engine.peek(visit.id); return data ? planPins({ figure: visit.plan.figure, result: data.result, manual: visit.plan.manual }).hazards : []; };
+  // Puts the person at a place on the plan and tells the open pages. A hazard within 1.5 m is reported
+  // once per visit, under `alert`; `near` always lists the ones that are close right now.
+  const told = new Map();
+  function place(visit, x, y, more) {
+    const where = locate(visit.plan.figure, hazardsOf(visit), x, y);
+    if (!told.has(visit.id)) told.set(visit.id, new Set());
+    const alert = where.near.filter((h) => !told.get(visit.id).has(h.id));
+    for (const h of alert) told.get(visit.id).add(h.id);
+    return positions.set(visit.id, { ...where, alert, heading_deg: null, accuracy: null, reason: null, ...more });
+  }
+  const forget = (id) => { positions.clear(id); told.delete(id); };
+  const quiet = (error) => console.error(error.message || error);
+  // What was just said can tell where they are: one closed question over the last lines (see whereabouts.mjs).
+  async function afterTalk(id) {
+    const visit = store.get(id);
+    if (!visit.plan) return;
+    const found = await roomFromTalk({ figure: visit.plan.figure, segments: transcriptOf(visit).segments, decide, info: { visit: id } });
+    if (!found || positions.get(id).last?.room === found.room.id) return; // already in that room: a finer position is not thrown away
+    place(visit, found.room.labelAt.x, found.room.labelAt.y, { source: "conversation", accuracy: 2, reason: { kind: "line", ...found.line, sure: found.p } });
+  }
+  // A photo that was accepted into a slot was taken where that slot's pin is.
+  function afterPhoto(id, file) {
+    const visit = store.get(id), data = engine.peek(id);
+    if (!visit.plan || !data) return;
+    const hit = pinOfPhoto(planPins({ figure: visit.plan.figure, result: data.result, manual: visit.plan.manual }).pins, data.result.slots, file);
+    if (hit) place(visit, hit.pin.x, hit.pin.y, { source: "photo", accuracy: 1, reason: { kind: "photo", file, slot: hit.slot.label.split(": ").pop() } });
+  }
   const links = createLinks({ store, verifier: verifier || createVerifier({}) });
   /** What the homeowner is asked for: the required photo slots that are still open, with why. */
   const wanted = (data) => Object.values(data.result.slots || {}).filter((slot) => !slot.hidden && slot.required && slot.state !== "filled")
@@ -219,6 +247,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       store.get(id);
       const added = await addText(req, id);
       engine.touch(id);
+      afterTalk(id).catch(quiet);
       send(res, 201, { added: added.map((s) => ({ id: s.id, timeSeconds: s.timeSeconds, speaker: s.speaker, text: s.text })) });
     }],
     ["POST", /^\/api\/visits\/([a-z0-9-]+)\/photo$/, async (req, res, [id], url) => {
@@ -227,7 +256,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const slot = url.searchParams.get("slot"); // the slot the person picked, if they picked one
       if (slot && !partIds.has(slot)) throw fail(400, "Unknown photo slot.");
       const source = store.addFile(id, body, checkUpload(body, "photo"), { extra: slot ? { slot } : {} });
-      engine.touch(id);
+      engine.touch(id).then(() => afterPhoto(id, source.file)).catch(quiet);
       send(res, 201, { id: source.id, file: source.file });
     }],
     // a signature drawn on the device. Taken only when everything else in its segment is done.
@@ -287,7 +316,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const body = await readBody(req, SCAN_MAX);
       const { figure, info } = scanFigure(body, { up: ["x", "y", "z"].includes(up) ? up : null, title: visit.name });
       store.update(id, { plan: { figure, manual: {}, source: "scan", info, at: new Date().toISOString() } });
-      positions.clear(id);
+      forget(id);
       send(res, 201, { ...info, rooms: figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })) });
     }],
     // rooms traced corner by corner with the phone's camera: {rooms: [{name, points}]} in metres
@@ -295,7 +324,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const visit = store.get(id), json = await readJson(req, 64 * 1024);
       const figure = tracedFigure(json.rooms, { title: visit.name });
       store.update(id, { plan: { figure, manual: {}, source: "trace", at: new Date().toISOString() } });
-      positions.clear(id);
+      forget(id);
       send(res, 201, { rooms: figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })) });
     }],
     // a room's name: a scan has none, and the pins are placed by them ("Hall", "Boiler room", "Stairs")
@@ -334,12 +363,12 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     ["POST", /^\/api\/visits\/([a-z0-9-]+)\/position$/, async (req, res, [id]) => {
       const visit = store.get(id), json = await readJson(req, 2048);
       if (!visit.plan) throw fail(404, "This visit has no floor plan yet.");
-      if (json.clear === true) { positions.clear(id); return send(res, 200, { cleared: true }); }
+      if (json.clear === true) { forget(id); return send(res, 200, { cleared: true }); }
       const size = outlineOf(visit.plan.figure), num = (v) => typeof v === "number" && Number.isFinite(v);
       const x = num(json.x) ? json.x : num(json.u) ? json.u * size.width : NaN, y = num(json.y) ? json.y : num(json.v) ? json.v * size.depth : NaN;
       if (!num(x) || !num(y)) throw fail(400, "A position needs x and y in metres, or u and v from 0 to 1 across the plan.");
       const heading = num(json.heading_deg) ? +(((json.heading_deg % 360) + 360) % 360).toFixed(1) : null;
-      const where = positions.set(id, { ...locate(visit.plan.figure, hazardsOf(visit), x, y), heading_deg: heading, source: SOURCES.includes(json.source) ? json.source : "tap", accuracy: num(json.accuracy) ? +Math.max(0, json.accuracy).toFixed(2) : null });
+      const where = place(visit, x, y, { heading_deg: heading, source: SOURCES.includes(json.source) ? json.source : "tap", accuracy: num(json.accuracy) ? +Math.max(0, json.accuracy).toFixed(2) : null });
       send(res, 200, where);
     }],
     ["GET", /^\/api\/visits\/([a-z0-9-]+)\/position$/, async (req, res, [id]) => { store.get(id); send(res, 200, positions.get(id)); }],
@@ -509,7 +538,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const { generate } = createGenerator({ apiKey: env.GEMINI_API_KEY, onCall });
   const voice = env.GRADIUM_API_KEY ? { listen: createListener({ apiKey: env.GRADIUM_API_KEY, onCall }).listen, speak: createSpeaker({ apiKey: env.GRADIUM_API_KEY, onCall }).speak } : {};
   const port = Number(env.PORT) || 8787;
-  const whatsapp = createWhatsApp({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_WHATSAPP_NUMBER });
+  const whatsapp = createWhatsApp({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_WHATSAPP_NUMBER || "14157386102" }); // the number of Vonage's WhatsApp sandbox, unless another is set
   const server = createServer(createApp({ decide, generate, ...voice, whatsapp, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "",
     verifier: createVerifier({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET }), publicBase: env.PUBLIC_BASE_URL || "",
     vectorise: env.F13_BASE_URL && env.F13_API_KEY ? nodeVectoriser(env, { onCall }).vectorise : null, runlog, trustProxy: env.TRUST_PROXY === "1", accessKey: env.APP_KEY || "" }));
