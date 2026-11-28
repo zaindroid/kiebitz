@@ -125,7 +125,12 @@ function renderItem(item, data) {
     }
     case "Image": return el("div", { class: "item" }, el("div", { class: "item-title", text: clean(item.title) }),
       el("div", { class: "slots" }, item.parts.map((p) => slotBox(p, item, data))));
-    case "Signature": return el("div", { class: "item" }, el("div", { class: "note", text: `${clean(item.title)}: signed by a person on the device, never filled in automatically.` }));
+    case "Signature": {
+      const sig = data.result.signatures?.[item.id];
+      if (sig?.state === "signed") return el("div", { class: "item", "data-task": item.id }, el("div", { class: "item-head" }, el("span", { class: "item-title", text: clean(item.title) }), el("span", { class: "badge ok", text: "Signed" })),
+        el("img", { class: "signature", src: fileUrl(data, sig.file), alt: "Signature" }), sig.name ? el("div", { class: "note", text: sig.name }) : null);
+      return el("div", { class: "item", "data-task": item.id }, el("div", { class: "note", text: `${clean(item.title)}: ${sig?.state === "ready" ? "ready to sign in the installer view." : "signed by a person on the device, never filled in automatically."}` }));
+    }
     default: return null;
   }
 }

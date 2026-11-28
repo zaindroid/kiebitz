@@ -55,7 +55,7 @@ export function combine(votes, globalRanked, o) {
   return { state: "filled", value, confidence: Math.max(...mine.map((v) => v.p)), passages: mine.map((v) => v.passage).reverse(), others };
 }
 
-export async function runVisit({ template, transcript, decide, generate = null, text = null, photos = null, options = {} }) {
+export async function runVisit({ template, transcript, decide, generate = null, text = null, photos = null, signatures = null, options = {} }) {
   const o = { ...DEFAULTS, ...options };
   const items = flatten(template);
   const { questions, meta } = transcriptQuestions(items);
@@ -168,8 +168,18 @@ export async function runVisit({ template, transcript, decide, generate = null, 
       if (result.state !== "filled" && t.required) { seg.ready = false; seg.open.push(t.label); blockers.push({ id: t.id, label: t.label, state: result.state, candidates: result.candidates || null }); }
     }
   }
+  // signatures are only ever given by a person. Here they are just reported: signed, ready to sign (every
+  // other required task of the segment is done), or waiting.
+  const signed = {};
+  if (signatures) for (const item of items.filter((i) => i.type === "Signature" && !hiddenItems.has(i.id))) {
+    const seg = segments.find((x) => x.key === item.segmentKey), given = signatures[item.id];
+    signed[item.id] = { id: item.id, segmentKey: item.segmentKey, person: item.signingPersonType, required: !!item.required,
+      state: given ? "signed" : seg.ready ? "ready" : "waiting", ...(given ? { file: given.file, at: given.at, name: given.name || null } : {}) };
+    if (given) pending.signatures--;
+  }
+
   return {
-    meetingName: transcript.meetingName || null, tasks, facts, ...(slots ? { slots, loosePhotos: loosePhotos(photos) } : {}), segments, hiddenItems: [...hiddenItems],
+    meetingName: transcript.meetingName || null, ...(signatures ? { signatures: signed } : {}), tasks, facts, ...(slots ? { slots, loosePhotos: loosePhotos(photos) } : {}), segments, hiddenItems: [...hiddenItems],
     verdict: { ready: blockers.length === 0, blockers, toConfirm, optional, pending, conflicts,
       risks: slots ? Object.values(slots).filter((x) => !x.hidden).flatMap((x) => x.photos.flatMap((ph) => ph.risks.map((r) => ({ id: x.id, label: x.label, text: r.text, file: ph.file })))).filter((r, i, all) => all.findIndex((o) => o.text === r.text && o.file === r.file) === i) : [] },
     counts: { questions: ids.length, passages: passages.length, quoteRequests: quoteJobs.length, textFields: read?.counts.fields || 0 },

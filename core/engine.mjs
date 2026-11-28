@@ -32,6 +32,10 @@ export function createEngine({ store, template, decide, generate = null, extras 
       if (!slot.hidden && (!old || old.state !== slot.state || old.photos.length !== slot.photos.length)) changed.push({ id: slotId, label: slot.label, from: old?.state ?? null, to: slot.state, valueLabel: slot.state === "rejected" ? slot.reason : null });
     }
     const grew = !st.data || st.data.sources !== data.sources;
+    for (const [sigId, sig] of Object.entries(data.result.signatures || {})) {
+      const old = st.data?.result.signatures?.[sigId];
+      if (st.data && (!old || old.state !== sig.state)) changed.push({ id: sigId, label: "Signature", from: old?.state ?? null, to: sig.state, valueLabel: null });
+    }
     if (st.data && !changed.length && !grew && JSON.stringify(st.data.result.verdict) === JSON.stringify(data.result.verdict)) return;
     st.version++;
     const first = !st.data;

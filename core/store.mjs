@@ -10,13 +10,13 @@ const FILE = /^[a-f0-9]{20}\.(jpg|png|webp|webm|ogg|wav|mp3|m4a|txt)$/;
 const fail = (status, message) => Object.assign(new Error(message), { status, plain: true });
 const cut = (text, max) => String(text ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, max);
 
-/** "Name: what was said" lines, or plain lines, -> [{speaker, text}]. */
-export function parseLines(text, speaker = "Speaker 1") {
+/** "Name: what was said" lines, or plain lines, -> [{speaker, text}]. With `named` false a leading "Name:" stays part of the text. */
+export function parseLines(text, speaker = "Speaker 1", named = true) {
   const out = [];
   for (const raw of String(text).split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
-    const m = line.match(/^(?:\[[^\]]{1,20}\]\s*)?([A-Za-z][\w .'-]{0,30}):\s+(.+)$/);
+    const m = named && line.match(/^(?:\[[^\]]{1,20}\]\s*)?([A-Za-z][\w .'-]{0,30}):\s+(.+)$/);
     out.push(m ? { speaker: m[1].trim(), text: m[2] } : { speaker, text: line });
   }
   return out;

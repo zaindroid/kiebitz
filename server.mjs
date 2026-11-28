@@ -62,7 +62,7 @@ export function createApp({ decide, generate = null, dataDir = join(ROOT, "data"
     }
     return seen.get(key);
   };
-  const extras = async (visit) => ({ photos: await pool(photosOf(visit).map((source) => () => look(visit, source)), 3) });
+  const extras = async (visit) => ({ photos: await pool(photosOf(visit).map((source) => () => look(visit, source)), 3), signatures: visit.signatures || {} });
   const engine = createEngine({ store, template, decide, generate, extras });
   const lives = new Map(); // visit id -> promise of its live steps, worked out once
 
@@ -82,7 +82,7 @@ export function createApp({ decide, generate = null, dataDir = join(ROOT, "data"
       try { json = JSON.parse(raw); } catch { throw fail(400, "The request is not valid JSON."); }
       const segments = json?.transcript?.segments || json?.segments || json?.lines;
       if (Array.isArray(segments)) lines = segments.map((s) => ({ speaker: s?.speaker, text: s?.text, timeSeconds: typeof s?.timeSeconds === "number" ? s.timeSeconds : undefined }));
-      else lines = parseLines(String(json?.text ?? ""), json?.speaker ? String(json.speaker) : undefined);
+      else lines = parseLines(String(json?.text ?? ""), json?.speaker ? String(json.speaker) : undefined, !json?.speaker); // the speaker is given: keep the text whole
       if (json?.origin === "spoken") origin = "spoken";
     } else lines = parseLines(raw);
     return store.addLines(id, lines.slice(0, 5000), { origin });
@@ -111,6 +111,20 @@ export function createApp({ decide, generate = null, dataDir = join(ROOT, "data"
       const source = store.addFile(id, body, checkUpload(body, "photo"), { extra: slot ? { slot } : {} });
       engine.touch(id);
       send(res, 201, { id: source.id, file: source.file });
+    }],
+    // a signature drawn on the device. Taken only when everything else in its segment is done.
+    ["POST", /^\/api\/visits\/([a-z0-9-]+)\/signature\/([a-z0-9-]+)$/, async (req, res, [id, itemId]) => {
+      const visit = store.get(id), item = items.find((i) => i.id === itemId && i.type === "Signature");
+      if (!item) throw fail(404, "Unknown signature.");
+      const body = await readBody(req, 1024 * 1024);
+      if (checkUpload(body, "photo").ext !== "png") throw fail(415, "A signature is sent as a PNG.");
+      const state = (await engine.get(id)).result.signatures?.[itemId]?.state;
+      if (state !== "ready" && state !== "signed") throw fail(409, "This part is not ready to sign yet.");
+      const name = String(new URL(req.url, "http://localhost").searchParams.get("name") || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 80);
+      const file = store.writeExtra(id, body, "png");
+      store.update(id, { signatures: { ...(visit.signatures || {}), [itemId]: { file, at: new Date().toISOString(), ...(name ? { name } : {}) } } });
+      engine.touch(id);
+      send(res, 201, { file });
     }],
     ["GET", /^\/api\/visits\/([a-z0-9-]+)\/files\/([a-f0-9]{20}\.[a-z0-9]{2,4})$/, async (req, res, [id, name]) => {
       const path = store.filePath(id, name);
