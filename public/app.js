@@ -52,6 +52,44 @@ function badge(task) {
   return el("span", { class: `badge ${task.other && task.state === "filled" ? "warn" : cls}`, text: task.other && task.state === "filled" ? "Please confirm" : word });
 }
 
+// ---- photos ----
+const fileUrl = (data, file) => `/api/visits/${encodeURIComponent(data.id)}/files/${encodeURIComponent(file)}`;
+const READ_WORDS = { meterNumber: "Meter number", reading180: "Reading 1.8.0", reading280: "Reading 2.8.0", cabinetNumber: "Cabinet number", maker: "Maker", model: "Model", year: "Year", powerKw: "Power in kW" };
+function thumb(data, photo, label) {
+  return el("a", { class: `thumb${photo.usable ? "" : " bad"}`, href: fileUrl(data, photo.file), target: "_blank", rel: "noopener", title: "Open the photo" },
+    el("img", { src: fileUrl(data, photo.file), alt: label, loading: "lazy" }));
+}
+async function sendPhoto(data, file, slotId, note) {
+  if (!file) return;
+  note.textContent = "Checking the photo…";
+  const res = await fetch(`/api/visits/${encodeURIComponent(data.id)}/photo${slotId ? `?slot=${encodeURIComponent(slotId)}` : ""}`, { method: "POST", headers: { "content-type": file.type || "application/octet-stream" }, body: file });
+  if (!res.ok) note.textContent = (await res.json().catch(() => ({}))).error || "The photo could not be added.";
+}
+function addPhoto(data, slotId, word) {
+  const note = el("span", { class: "note" });
+  const input = el("input", { type: "file", accept: "image/jpeg,image/png,image/webp", class: "file", onchange: () => sendPhoto(data, input.files[0], slotId, note) });
+  return el("div", { class: "add" }, el("label", { class: "btn ghost small" }, word, input), note);
+}
+function slotBox(part, item, data) {
+  const label = clean(part.title) || clean(item.title), slot = data.result.slots?.[part.id];
+  if (!slot) return el("div", { class: "slot" }, el("b", { text: label }), part.required ? "No photo yet. Required." : "No photo yet.");
+  const word = slot.state === "filled" ? ["ok", "Photo is in"] : slot.state === "rejected" ? ["miss", "Photo rejected"] : [part.required ? "miss" : "quiet", part.required ? "No photo, required" : "No photo"];
+  return el("div", { class: `slot ${slot.state}`, "data-task": part.id },
+    el("b", { text: label }), el("span", { class: `badge ${word[0]}`, text: word[1] }),
+    slot.photos.length ? el("div", { class: "thumbs" }, slot.photos.map((ph) => thumb(data, ph, label))) : null,
+    slot.photos.filter((ph) => !ph.usable).map((ph) => el("div", { class: "note bad", text: ph.reason })),
+    slot.photos.flatMap((ph) => ph.risks).filter((r, i, all) => all.findIndex((o) => o.id === r.id) === i).map((r) => el("div", { class: "risk", text: `Have a look: ${r.text}.` })),
+    slot.photos.filter((ph) => ph.read).map((ph) => el("div", { class: "note", text: "Read from the photo: " + Object.entries(ph.read.values).filter(([, v]) => v).map(([k, v]) => `${READ_WORDS[k] || k} ${v}`).join(", ") })),
+    data.id ? addPhoto(data, part.id, slot.photos.length ? "Add another" : "Add a photo") : null);
+}
+// what a photo shows, next to what was said
+function shownNote(data, task) {
+  if (task.confirmedBy) return [el("div", { class: "note ok", text: `The photo shows the same: ${task.confirmedBy.shown}.` })];
+  if (!task.shown) return [];
+  return [el("div", { class: `note${task.state === "unclear" ? " bad" : ""}`, text: task.state === "unclear" ? `Said: ${task.said}. The photo shows: ${task.shown.value}.` : "Read from the photo. Nobody said it." }),
+    data.id ? el("div", { class: "thumbs" }, thumb(data, { file: task.shown.file, usable: true }, task.label)) : null];
+}
+
 function renderItem(item, data) {
   const tasks = data.result.tasks;
   if (data.result.hiddenItems.includes(item.id)) return null;
@@ -81,12 +119,12 @@ function renderItem(item, data) {
       const t = tasks[item.id];
       if (!t) return el("div", { class: "item" }, el("div", { class: "item-head" }, el("span", { class: "item-title", text: clean(item.title) }), el("span", { class: "badge quiet", text: item.required ? "Text, required" : "Text" })), el("div", { class: "note", text: "Not filled yet." }));
       return el("div", { class: "item", "data-task": item.id },
-        el("div", { class: "item-head" }, el("span", { class: "item-title", text: clean(item.title) }), t.state === "filled" ? badge(t) : el("span", { class: `badge ${item.required ? "miss" : "quiet"}`, text: item.required ? "Missing" : "Not mentioned" })),
-        t.state === "filled" ? el("div", { class: "value", text: t.value }) : el("div", { class: "note", text: item.required ? "Nobody said this during the visit. Required." : "Nobody said this during the visit." }),
-        evidence(t));
+        el("div", { class: "item-head" }, el("span", { class: "item-title", text: clean(item.title) }), t.state === "filled" ? badge(t) : t.state === "unclear" ? el("span", { class: "badge warn", text: "Photo and conversation differ" }) : el("span", { class: `badge ${item.required ? "miss" : "quiet"}`, text: item.required ? "Missing" : "Not mentioned" })),
+        t.state === "filled" ? el("div", { class: "value", text: t.value }) : t.state === "unclear" ? null : el("div", { class: "note", text: item.required ? "Nobody said this during the visit. Required." : "Nobody said this during the visit." }),
+        shownNote(data, t), evidence(t));
     }
     case "Image": return el("div", { class: "item" }, el("div", { class: "item-title", text: clean(item.title) }),
-      el("div", { class: "slots" }, item.parts.map((p) => el("div", { class: "slot" }, el("b", { text: clean(p.title) || clean(item.title) }), p.required ? "No photo yet. Required." : "No photo yet."))));
+      el("div", { class: "slots" }, item.parts.map((p) => slotBox(p, item, data))));
     case "Signature": return el("div", { class: "item" }, el("div", { class: "note", text: `${clean(item.title)}: signed by a person on the device, never filled in automatically.` }));
     default: return null;
   }
@@ -96,13 +134,24 @@ function renderVerdict(data) {
   const v = data.result.verdict, box = $("verdict");
   box.replaceChildren();
   box.dataset.state = v.ready ? "ready" : "blocked";
-  box.append(el("h2", { text: v.ready ? "Nothing in the conversation would bring you back." : `${v.blockers.length} thing${v.blockers.length === 1 ? "" : "s"} would bring you back.` }));
-  if (v.blockers.length) box.append(el("ul", null, v.blockers.map((b) => el("li", null, el("button", { class: "link", type: "button", onclick: () => jumpTo(b.id), text: b.label }), ` (${b.state === "missing" ? "not mentioned" : "unclear"})`))));
+  box.append(el("h2", { text: v.ready ? "Nothing would bring you back." : `${v.blockers.length} thing${v.blockers.length === 1 ? "" : "s"} would bring you back.` }));
+  const said = v.blockers.filter((b) => b.kind !== "photo"), shots = v.blockers.filter((b) => b.kind === "photo");
+  const link = (id, text) => el("button", { class: "link", type: "button", onclick: () => jumpTo(id), text });
+  if (said.length) box.append(el("ul", null, said.map((b) => el("li", null, link(b.id, b.label), ` (${b.state === "missing" ? "not mentioned" : "unclear"})`))));
+  if (shots.length) box.append(el("div", { class: "sub" }, `${shots.length} required photo${shots.length === 1 ? " is" : "s are"} missing: `,
+    shots.map((b, i) => [i ? "; " : "", link(b.id, b.label.split(": ").pop()), b.state === "photo rejected" ? " (rejected)" : ""])));
+  for (const c of v.conflicts || []) box.append(el("div", { class: "sub clash" }, el("b", { text: `${c.label}: ` }), `said ${c.said}, the photo shows ${c.shown}. `,
+    c.line ? el("button", { class: "link", type: "button", onclick: () => showLine(c.line.timeSeconds), text: "Show the line" }) : null, " ",
+    data.id ? el("a", { class: "link", href: fileUrl(data, c.file), target: "_blank", rel: "noopener", text: "Open the photo" }) : null));
+  if (v.risks?.length) box.append(el("div", { class: "sub" }, "Seen in the photos: ", v.risks.map((r, i) => [i ? "; " : "", link(r.id, r.text)])));
+  if (data.result.loosePhotos?.length) box.append(el("div", { class: "sub" }, `${data.result.loosePhotos.length} photo${data.result.loosePhotos.length === 1 ? " fits" : "s fit"} no slot: `,
+    el("span", { class: "thumbs inline" }, data.result.loosePhotos.map((ph) => [thumb(data, ph, "Photo without a slot"), ph.reason ? el("span", { class: "note bad", text: ph.reason }) : null]))));
+  if (data.id) box.append(addPhoto(data, null, "Add a photo"));
   if (v.toConfirm.length) box.append(el("div", { class: "sub" }, "Said two ways during the visit, please confirm: ",
     v.toConfirm.map((c, i) => [i ? "; " : "", el("button", { class: "link", type: "button", onclick: () => jumpTo(c.id), text: `${c.label}: ${c.now}, but ${c.other.map((x) => `${x.when} ${x.valueLabel}`).join(", ")}` })])));
   if (v.optional.length) box.append(el("div", { class: "sub" }, "Unclear, not required: ",
     v.optional.map((c, i) => [i ? "; " : "", el("button", { class: "link", type: "button", onclick: () => jumpTo(c.id), text: c.label })])));
-  box.append(el("div", { class: "rest", text: `Not checked yet: ${v.pending.photos} photo slots${v.pending.text ? ` and ${v.pending.text} text fields` : ""}. ${v.pending.signatures} signatures are for a person.` }));
+  box.append(el("div", { class: "rest", text: `${data.result.slots ? `${v.pending.photos} photo slots are still empty` : `Not checked yet: ${v.pending.photos} photo slots`}${v.pending.text ? ` and ${v.pending.text} text fields` : ""}. ${v.pending.signatures} signatures are for a person.` }));
 }
 
 function lineRow(s, used, fresh) {

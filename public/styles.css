@@ -82,3 +82,20 @@ h2,h3,h4{margin:0;color:var(--ink)}
 .say{display:flex;gap:6px;padding:10px;border-top:1px solid var(--line)}
 .say input,.say select{font:14px var(--sans);padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);min-width:0}
 .say input{flex:1}
+.btn.small{padding:4px 10px;font-size:12.5px}
+.file{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.add{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.add label{cursor:pointer}
+.add label:focus-within{outline:2px solid var(--pick);outline-offset:2px}
+.slot .badge{display:inline-block;margin:2px 0 4px}
+.slot.filled{border-style:solid;border-color:#bfe0cc}
+.slot.rejected{border-color:#f0c6c2}
+.thumbs{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.thumbs.inline{display:inline-flex;vertical-align:middle;align-items:center;margin:0 0 0 4px}
+.thumb{display:block;width:96px;height:72px;border-radius:6px;overflow:hidden;border:1px solid var(--line);background:#eef0f3}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb.bad{border:2px solid var(--miss)}
+.note.bad{color:var(--miss)}
+.note.ok{color:var(--ok)}
+.risk{margin-top:5px;padding:4px 8px;border-radius:6px;background:var(--warn-bg);color:var(--warn);font-size:13px}
+.verdict .clash{color:var(--miss)}

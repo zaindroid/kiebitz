@@ -13,6 +13,7 @@ import { makePassages, transcriptText, quoteOf } from "./passages.mjs";
 import { transcriptQuestions, NOT_STATED } from "./questions.mjs";
 import { pool } from "./decide.mjs";
 import { readValues } from "./values.mjs";
+import { photoSlots, compareShown, loosePhotos } from "./photos.mjs";
 
 export const DEFAULTS = {
   passageMin: 0.7,   // a passage counts as stating an option from this probability
@@ -54,7 +55,7 @@ export function combine(votes, globalRanked, o) {
   return { state: "filled", value, confidence: Math.max(...mine.map((v) => v.p)), passages: mine.map((v) => v.passage).reverse(), others };
 }
 
-export async function runVisit({ template, transcript, decide, generate = null, text = null, options = {} }) {
+export async function runVisit({ template, transcript, decide, generate = null, text = null, photos = null, options = {} }) {
   const o = { ...DEFAULTS, ...options };
   const items = flatten(template);
   const { questions, meta } = transcriptQuestions(items);
@@ -126,23 +127,36 @@ export async function runVisit({ template, transcript, decide, generate = null, 
   // Without a text model they stay open and are counted as still to do.
   // `text` hands in values that were read before, so a caller can show the closed answers first.
   const read = text ?? (generate ? await readValues({ items, transcript, generate, decide, options: { lineMin: o.lineMin, passageSize: o.passageSize, overlap: o.overlap, concurrency: o.concurrency } }) : null);
-  if (read) Object.assign(tasks, read.tasks);
+  if (read) Object.assign(tasks, structuredClone(read.tasks));
+  const facts = read ? structuredClone(read.facts) : {};
+
+  // photos, already looked at one by one (see photos.mjs): which slots they fill, and whether what is
+  // printed on them agrees with what was said. Without photos handed in, slots are only counted.
+  const slots = photos ? photoSlots(items, photos) : null;
+  const conflicts = photos ? compareShown({ tasks, facts, photos }) : [];
 
   // template rules: show/hide, then which segments are ready
   const partFilled = (itemId, partId) => {
     const radio = tasks[itemId], box = tasks[partId];
     if (radio?.kind === "radio") return radio.state === "filled" && radio.value === partId;
     if (box?.kind === "checkbox") return box.state === "filled" && box.value === "yes";
-    return false; // image uploads are added by the photo pipeline
+    return slots?.[partId]?.state === "filled"; // an image part is filled when it has a usable photo
   };
   const { hiddenItems } = visibility(template, partFilled);
   const segments = [], blockers = [], toConfirm = [], optional = [], pending = { photos: 0, text: 0, signatures: 0 };
   for (const item of items) {
     let seg = segments.find((s) => s.key === item.segmentKey);
     if (!seg) segments.push((seg = { key: item.segmentKey, block: item.block, name: item.segment, ready: true, open: [] }));
-    if (hiddenItems.has(item.id)) { for (const t of tasksOf(item)) if (tasks[t.id]) tasks[t.id].hidden = true; continue; }
+    if (hiddenItems.has(item.id)) { for (const t of tasksOf(item)) { if (tasks[t.id]) tasks[t.id].hidden = true; if (slots?.[t.id]) slots[t.id].hidden = true; } continue; }
     for (const t of tasksOf(item)) {
       if (t.person) { pending.signatures++; continue; }
+      if (slots?.[t.id]) { // a photo slot: an empty required one would bring the installer back
+        const slot = slots[t.id];
+        if (slot.state === "filled") continue;
+        pending.photos++;
+        if (t.required) { seg.ready = false; seg.open.push(t.label); blockers.push({ id: t.id, label: t.label, kind: "photo", state: slot.state === "rejected" ? "photo rejected" : "no photo", reason: slot.reason, candidates: null }); }
+        continue;
+      }
       const result = tasks[t.id];
       if (!result) { // not a closed question: a photo slot or free text, handled elsewhere
         if (item.type === "Image") pending.photos++; else if (item.type === "Freetext") pending.text++; // photo quality boxes are checked on each photo
@@ -155,8 +169,9 @@ export async function runVisit({ template, transcript, decide, generate = null, 
     }
   }
   return {
-    meetingName: transcript.meetingName || null, tasks, facts: read?.facts || {}, segments, hiddenItems: [...hiddenItems],
-    verdict: { ready: blockers.length === 0, blockers, toConfirm, optional, pending },
+    meetingName: transcript.meetingName || null, tasks, facts, ...(slots ? { slots, loosePhotos: loosePhotos(photos) } : {}), segments, hiddenItems: [...hiddenItems],
+    verdict: { ready: blockers.length === 0, blockers, toConfirm, optional, pending, conflicts,
+      risks: slots ? Object.values(slots).filter((x) => !x.hidden).flatMap((x) => x.photos.flatMap((ph) => ph.risks.map((r) => ({ id: x.id, label: x.label, text: r.text, file: ph.file })))).filter((r, i, all) => all.findIndex((o) => o.text === r.text && o.file === r.file) === i) : [] },
     counts: { questions: ids.length, passages: passages.length, quoteRequests: quoteJobs.length, textFields: read?.counts.fields || 0 },
   };
 }

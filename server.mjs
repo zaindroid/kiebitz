@@ -10,6 +10,10 @@ import { runLive } from "./core/live.mjs";
 import { createStore, transcriptOf, parseLines } from "./core/store.mjs";
 import { createEngine } from "./core/engine.mjs";
 import { checkUpload, LIMITS } from "./core/uploads.mjs";
+import { flatten } from "./core/checklist.mjs";
+import { analysePhoto } from "./core/photos.mjs";
+import { pool } from "./core/decide.mjs";
+import { photosOf } from "./core/store.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".webm": "audio/webm", ".ogg": "audio/ogg", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".webmanifest": "application/manifest+json" };
@@ -45,7 +49,21 @@ const readJson = async (req, limit = 256 * 1024) => {
 export function createApp({ decide, generate = null, dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
   const template = JSON.parse(readFileSync(join(dataDir, templateFile), "utf8"));
   const store = createStore({ dir: visitsDir, seedDir: dataDir });
-  const engine = createEngine({ store, template, decide, generate });
+  const items = flatten(template), partIds = new Set(items.filter((i) => i.type === "Image").flatMap((i) => i.parts.map((p) => p.id)));
+  // every photo is looked at once; the result is kept for as long as the server runs (and in the disk cache)
+  const seen = new Map();
+  const look = (visit, source) => {
+    const key = `${visit.id}/${source.id}`;
+    if (!seen.has(key)) {
+      const run = analysePhoto({ buf: store.readFile(visit.id, source.file), mime: source.mime, items, decide, generate, chosenPartId: source.slot || null, info: { visit: visit.id } })
+        .then((found) => ({ sourceId: source.id, file: source.file, origin: source.origin, ...found }));
+      run.catch(() => seen.delete(key));
+      seen.set(key, run);
+    }
+    return seen.get(key);
+  };
+  const extras = async (visit) => ({ photos: await pool(photosOf(visit).map((source) => () => look(visit, source)), 3) });
+  const engine = createEngine({ store, template, decide, generate, extras });
   const lives = new Map(); // visit id -> promise of its live steps, worked out once
 
   const send = (res, status, body, type = "application/json") => {
@@ -85,10 +103,12 @@ export function createApp({ decide, generate = null, dataDir = join(ROOT, "data"
       engine.touch(id);
       send(res, 201, { added: added.map((s) => ({ id: s.id, timeSeconds: s.timeSeconds, speaker: s.speaker, text: s.text })) });
     }],
-    ["POST", /^\/api\/visits\/([a-z0-9-]+)\/photo$/, async (req, res, [id]) => {
+    ["POST", /^\/api\/visits\/([a-z0-9-]+)\/photo$/, async (req, res, [id], url) => {
       store.get(id);
       const body = await readBody(req, LIMITS.photo);
-      const source = store.addFile(id, body, checkUpload(body, "photo"));
+      const slot = url.searchParams.get("slot"); // the slot the person picked, if they picked one
+      if (slot && !partIds.has(slot)) throw fail(400, "Unknown photo slot.");
+      const source = store.addFile(id, body, checkUpload(body, "photo"), { extra: slot ? { slot } : {} });
       engine.touch(id);
       send(res, 201, { id: source.id, file: source.file });
     }],

@@ -27,6 +27,10 @@ export function createEngine({ store, template, decide, generate = null, extras 
 
   function publish(id, st, data) {
     const changed = changes(st.data?.result, data.result);
+    for (const [slotId, slot] of Object.entries(data.result.slots || {})) { // photo slots change too
+      const old = st.data?.result.slots?.[slotId];
+      if (!slot.hidden && (!old || old.state !== slot.state || old.photos.length !== slot.photos.length)) changed.push({ id: slotId, label: slot.label, from: old?.state ?? null, to: slot.state, valueLabel: slot.state === "rejected" ? slot.reason : null });
+    }
     const grew = !st.data || st.data.sources !== data.sources;
     if (st.data && !changed.length && !grew && JSON.stringify(st.data.result.verdict) === JSON.stringify(data.result.verdict)) return;
     st.version++;
