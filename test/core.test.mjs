@@ -63,6 +63,10 @@ test("combine: nothing said is missing, a split with no passage behind it is unc
   const both = combine([{ passage: 2, value: "yes", p: 0.8 }, { passage: 9, value: "no", p: 0.9 }], [{ id: "yes", p: 0.55 }], DEFAULTS);
   assert.equal(both.value, "yes");
   assert.deepEqual(both.others.map((x) => [x.value, x.when]), [["no", "later"]]);
+  // the whole conversation names nothing: its leaning among the stated options beats "the latest passage wins"
+  const lean = combine([{ passage: 2, value: "yes", p: 0.89 }, { passage: 9, value: "no", p: 0.9 }], [{ id: "not_stated", p: 0.61 }, { id: "yes", p: 0.34 }], DEFAULTS);
+  assert.equal(lean.value, "yes");
+  assert.deepEqual(lean.others.map((x) => [x.value, x.when]), [["no", "later"]]);
   // a weak vote for another option is noise, not a change
   assert.equal(combine([{ passage: 2, value: "yes", p: 0.75 }, { passage: 9, value: "no", p: 0.95 }], [{ id: "no", p: 0.9 }], DEFAULTS).others.length, 0);
 });

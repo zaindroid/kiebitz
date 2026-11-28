@@ -10,7 +10,7 @@ function el(tag, props, ...kids) {
     if (k === "class") node.className = v; else if (k === "text") node.textContent = v;
     else if (k.startsWith("on")) node.addEventListener(k.slice(2), v); else node.setAttribute(k, v);
   }
-  for (const kid of kids.flat()) if (kid != null && kid !== false) node.append(kid);
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) node.append(kid);
   return node;
 }
 const clean = (text) => String(text ?? "").replace(/<[^>]+>|\*\*/g, "").replace(/\s+/g, " ").trim();
@@ -93,6 +93,8 @@ function renderVerdict(data) {
   if (v.blockers.length) box.append(el("ul", null, v.blockers.map((b) => el("li", null, el("button", { class: "link", type: "button", onclick: () => jumpTo(b.id), text: b.label }), ` (${b.state === "missing" ? "not mentioned" : "unclear"})`))));
   if (v.toConfirm.length) box.append(el("div", { class: "sub" }, "Said two ways during the visit, please confirm: ",
     v.toConfirm.map((c, i) => [i ? "; " : "", el("button", { class: "link", type: "button", onclick: () => jumpTo(c.id), text: `${c.label}: ${c.now}, but ${c.other.map((x) => `${x.when} ${x.valueLabel}`).join(", ")}` })])));
+  if (v.optional.length) box.append(el("div", { class: "sub" }, "Unclear, not required: ",
+    v.optional.map((c, i) => [i ? "; " : "", el("button", { class: "link", type: "button", onclick: () => jumpTo(c.id), text: c.label })])));
   box.append(el("div", { class: "rest", text: `Not checked yet: ${v.pending.photos} photo slots and ${v.pending.text} text fields. ${v.pending.signatures} signatures are for a person.` }));
 }
 

@@ -16,7 +16,7 @@ export const DEFAULTS = {
   passageMin: 0.7,   // a passage counts as stating an option from this probability
   changeMin: 0.85,   // a different option in another passage is only reported from this probability
   lineMin: 0.8,      // a line is only shown as the quote from this score
-  passageSize: 14, overlap: 4, concurrency: 4, quotesPerAnswer: 1,
+  passageSize: 14, overlap: 4, concurrency: 4, quotesPerAnswer: 3,
 };
 
 const ranked = (answer) => Object.entries(answer?.probabilities || {}).sort((a, b) => b[1] - a[1]).map(([id, p]) => ({ id, p }));
@@ -24,8 +24,9 @@ const ranked = (answer) => Object.entries(answer?.probabilities || {}).sort((a, 
 /**
  * Votes from single passages + the whole-conversation answer -> one finding.
  * The whole-conversation pass has seen every correction, so when it names an option it decides, and the
- * passages supply the evidence. When it names none (a fact mentioned once, in passing), the latest passage
- * that states one decides. When the two passes name different options, the item is unclear.
+ * passages supply the evidence. When it names none (a fact mentioned once, in passing), the passages decide:
+ * the option the whole conversation ranks highest among those the passages state, else the latest one.
+ * When the two passes name different options, the item is unclear.
  */
 export function combine(votes, globalRanked, o) {
   const g = globalRanked[0] || { id: NOT_STATED, p: 0 };
@@ -39,7 +40,8 @@ export function combine(votes, globalRanked, o) {
   if (gNames && !votes.some((v) => v.value === g.id)) {
     return { state: "unclear", confidence: g.p, candidates: [g, { id: last.value, p: last.p }], passages: [], others: [] };
   }
-  const value = gNames ? g.id : last.value;
+  const leaning = globalRanked.find((r) => r.id !== NOT_STATED && votes.some((v) => v.value === r.id));
+  const value = gNames ? g.id : leaning ? leaning.id : last.value;
   const mine = votes.filter((v) => v.value === value);
   const strong = votes.filter((v) => v.value !== value && v.p >= o.changeMin);
   const latestMine = Math.max(...mine.map((v) => v.passage));
@@ -126,7 +128,7 @@ export async function runVisit({ template, transcript, decide, options = {} }) {
     return false; // image uploads are added by the photo pipeline
   };
   const { hiddenItems } = visibility(template, partFilled);
-  const segments = [], blockers = [], toConfirm = [], pending = { photos: 0, text: 0, signatures: 0 };
+  const segments = [], blockers = [], toConfirm = [], optional = [], pending = { photos: 0, text: 0, signatures: 0 };
   for (const item of items) {
     let seg = segments.find((s) => s.key === item.segmentKey);
     if (!seg) segments.push((seg = { key: item.segmentKey, block: item.block, name: item.segment, ready: true, open: [] }));
@@ -140,12 +142,13 @@ export async function runVisit({ template, transcript, decide, options = {} }) {
         continue;
       }
       if (result.other) toConfirm.push({ id: t.id, label: t.label, now: result.valueLabel, other: result.other.map((e) => ({ valueLabel: e.valueLabel, when: e.when })) });
+      if (result.state === "unclear" && !t.required) optional.push({ id: t.id, label: t.label, candidates: result.candidates || null });
       if (result.state !== "filled" && t.required) { seg.ready = false; seg.open.push(t.label); blockers.push({ id: t.id, label: t.label, state: result.state, candidates: result.candidates || null }); }
     }
   }
   return {
     meetingName: transcript.meetingName || null, tasks, segments, hiddenItems: [...hiddenItems],
-    verdict: { ready: blockers.length === 0, blockers, toConfirm, pending },
+    verdict: { ready: blockers.length === 0, blockers, toConfirm, optional, pending },
     counts: { questions: ids.length, passages: passages.length, quoteRequests: quoteJobs.length },
   };
 }
