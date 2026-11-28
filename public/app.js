@@ -300,7 +300,7 @@ function renderLiveVerdict(data) {
   box.dataset.state = "live";
   box.append(el("h2", { text: `Listening. ${filled} of ${tasks.length} answers heard, ${v.blockers.length} required still open.` }));
   if (data.feed.length) box.append(el("div", { class: "feed" }, data.feed.slice(0, 4).map((c) => el("div", { class: "row" },
-    el("button", { class: "link", type: "button", onclick: () => jumpTo(c.id), text: c.label }), c.to === "filled" ? [" is ", el("b", { text: c.valueLabel })] : c.to === "unclear" ? " is unclear" : " is open again"))));
+    el("button", { class: "link", type: "button", onclick: () => jumpTo(c.id), text: c.label }), c.to === "filled" ? [" is ", el("b", { text: String(c.valueLabel ?? "").length > 60 ? String(c.valueLabel).slice(0, 57).trimEnd() + "…" : c.valueLabel })] : c.to === "unclear" ? " is unclear" : " is open again"))));
   const bar = el("i"); bar.style.width = `${Math.round(data.progress * 100)}%`;
   box.append(el("div", { class: "progress" }, bar));
 }
@@ -344,6 +344,7 @@ async function playLive(id) {
     $("clock").textContent = clock(line.timeSeconds);
     if (steps[step + 1] && steps[step + 1].upTo <= shown) {
       step++;
+      for (const c of steps[step].changed) { const at = feed.findIndex((f) => f.id === c.id); if (at >= 0) feed.splice(at, 1); } // one row per item
       feed.unshift(...steps[step].changed.slice().reverse());
       show();
       for (const c of steps[step].changed) { const node = document.querySelector(`[data-task="${CSS.escape(c.id)}"]`); if (node) node.classList.add("flash"); }

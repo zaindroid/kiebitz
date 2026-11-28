@@ -115,14 +115,22 @@ test("live: the checklist follows the conversation and never looks ahead", async
   assert.equal(steps[2].result.tasks.tile.votes, undefined);
 });
 
-test("live: an answer that was heard does not go back to missing", async () => {
+test("live: a heard answer stays until another is heard or the conversation contradicts itself", async () => {
   const { keepHeard } = await import("../core/live.mjs");
-  const heard = { tasks: { a: { id: "a", label: "A", state: "filled", value: "x" }, b: { id: "b", label: "B", state: "filled", value: "y" } } };
-  const later = { tasks: { a: { id: "a", label: "A", state: "missing", value: null }, b: { id: "b", label: "B", state: "unclear", value: null } },
-    verdict: { ready: false, blockers: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }, segments: [{ open: ["A", "B"], ready: false }] };
-  keepHeard(heard, later);
-  assert.equal(later.tasks.a.state, "filled");
-  assert.equal(later.tasks.b.state, "unclear");
-  assert.deepEqual(later.verdict.blockers.map((b) => b.id), ["b"]);
-  assert.deepEqual(later.segments[0].open, ["B"]);
+  const step = (a, b) => ({ tasks: { a: { id: "a", label: "A", ...a }, b: { id: "b", label: "B", ...b } },
+    verdict: { ready: false, blockers: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }, segments: [{ open: ["A", "B"], ready: false }] });
+  const heard = {};
+  keepHeard(heard, step({ state: "filled", value: "x" }, { state: "filled", value: "y" }));
+  // less sure on a longer text: unclear without two sources, then missing. Both keep the heard answer.
+  const weak = keepHeard(heard, step({ state: "unclear", value: null, candidates: [{ value: "x", p: 0.5 }] }, { state: "filled", value: "y" }));
+  assert.equal(weak.tasks.a.value, "x");
+  const gone = keepHeard(heard, step({ state: "missing", value: null }, { state: "filled", value: "z" }));
+  assert.equal(gone.tasks.a.state, "filled");
+  assert.equal(gone.tasks.b.value, "z");
+  assert.deepEqual(gone.verdict.blockers.map((x) => x.id), ["b"]);
+  assert.deepEqual(gone.segments[0].open, ["B"]);
+  // a real contradiction turns it unclear, and after that it is open until heard again
+  const clash = keepHeard(heard, step({ state: "unclear", value: null, candidates: [{ value: "x", from: "whole conversation" }, { value: "w", from: "one passage" }] }, { state: "filled", value: "z" }));
+  assert.equal(clash.tasks.a.state, "unclear");
+  assert.equal(keepHeard(heard, step({ state: "missing", value: null }, { state: "filled", value: "z" })).tasks.a.state, "missing");
 });
