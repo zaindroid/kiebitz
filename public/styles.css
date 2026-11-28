@@ -104,3 +104,6 @@ h2,h3,h4{margin:0;color:var(--ink)}
 .say.link input{flex:0 1 260px}
 .home-link{margin-top:10px}
 .home-link>input{width:100%;max-width:620px;font:13px var(--mono);padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+.know{margin-top:10px;font-size:13.5px}
+.know summary{cursor:pointer;color:var(--muted);font-weight:600}
+.know .note div{margin-top:4px}

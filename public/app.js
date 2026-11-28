@@ -91,6 +91,26 @@ function shownNote(data, task) {
     data.id ? el("div", { class: "thumbs" }, thumb(data, { file: task.shown.file, usable: true }, task.label)) : null];
 }
 
+// ---- how we know: what the models were asked for this visit, and the score against the answer key ----
+function howWeKnow(data) {
+  const body = el("div", { class: "note", text: "…" });
+  const box = el("details", { class: "know" }, el("summary", { text: "How we know" }), body);
+  box.addEventListener("toggle", async () => {
+    if (!box.open) return;
+    try {
+      const stats = await (await fetch("/api/stats")).json(), mine = stats.visits.find((v) => v.visit === data.id);
+      if (!mine) { body.textContent = "Nothing has been logged for this visit yet."; return; }
+      const s = mine.score;
+      body.replaceChildren(
+        el("div", { text: `${mine.requests} requests to models, ${mine.cached} more answered from the cache. ${mine.seconds} seconds of model time, ${mine.tokens.toLocaleString("en-GB")} input tokens. The result changed ${mine.changes} times.` }),
+        s ? el("div", { text: `Against the hand-written answer key: ${s.correct} of ${s.items} right, ${s.wrong} wrong, ${s.leftOpen} left open although said, ${s.filledNotStated} filled although not said. The quote is on the expected line for ${s.quoteOnLine} of ${s.quoteOf}.` })
+          : el("div", { text: "There is no answer key for this visit, so it has no score." }),
+        el("div", { text: "Every answer shown comes with the line, message or photo it rests on. A value without one is not kept." }));
+    } catch { body.textContent = "The numbers could not be loaded."; }
+  });
+  return box;
+}
+
 // ---- the homeowner's link: made here, sent to the customer by the installer ----
 const madeLinks = new Map(); // visit id -> {url, expiresAt}
 function homeLink(data) {
@@ -174,7 +194,7 @@ function renderVerdict(data) {
   if (v.risks?.length) box.append(el("div", { class: "sub" }, "Seen in the photos: ", v.risks.map((r, i) => [i ? "; " : "", link(r.id, r.text)])));
   if (data.result.loosePhotos?.length) box.append(el("div", { class: "sub" }, `${data.result.loosePhotos.length} photo${data.result.loosePhotos.length === 1 ? " fits" : "s fit"} no slot: `,
     el("span", { class: "thumbs inline" }, data.result.loosePhotos.map((ph) => [thumb(data, ph, "Photo without a slot"), ph.reason ? el("span", { class: "note bad", text: ph.reason }) : null]))));
-  if (data.id) box.append(addPhoto(data, null, "Add a photo"), homeLink(data));
+  if (data.id) box.append(addPhoto(data, null, "Add a photo"), homeLink(data), howWeKnow(data));
   if (v.toConfirm.length) box.append(el("div", { class: "sub" }, "Said two ways during the visit, please confirm: ",
     v.toConfirm.map((c, i) => [i ? "; " : "", el("button", { class: "link", type: "button", onclick: () => jumpTo(c.id), text: `${c.label}: ${c.now}, but ${c.other.map((x) => `${x.when} ${x.valueLabel}`).join(", ")}` })])));
   if (v.optional.length) box.append(el("div", { class: "sub" }, "Unclear, not required: ",

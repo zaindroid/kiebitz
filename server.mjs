@@ -1,7 +1,7 @@
 // Kiebitz web app. Zero dependencies.
 //   node --env-file=.env server.mjs        then open http://localhost:8787
 import { createServer } from "node:http";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDecider } from "./core/decide.mjs";
@@ -18,6 +18,8 @@ import { svgPolygons, findRooms, planFigure } from "./twin/plan.mjs";
 import { buildTwin } from "./twin/build-twin.mjs";
 import { planPins, suggestCorners } from "./core/pins.mjs";
 import { nodeVectoriser } from "./core/vector.mjs";
+import { createRunLog } from "./core/runlog.mjs";
+import { scoreVisit } from "./core/score.mjs";
 import { createEngine } from "./core/engine.mjs";
 import { checkUpload, LIMITS } from "./core/uploads.mjs";
 import { flatten } from "./core/checklist.mjs";
@@ -56,7 +58,7 @@ const readJson = async (req, limit = 256 * 1024) => {
   throw fail(400, "The request is not valid JSON.");
 };
 
-export function createApp({ decide, generate = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", verifier = null, publicBase = "", vectorise = null, samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
+export function createApp({ decide, generate = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", verifier = null, publicBase = "", vectorise = null, runlog = null, answersDir = join(ROOT, "data", "answers"), samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
   const template = JSON.parse(readFileSync(join(dataDir, templateFile), "utf8"));
   const store = createStore({ dir: visitsDir, seedDir: dataDir });
   const items = flatten(template), partIds = new Set(items.filter((i) => i.type === "Image").flatMap((i) => i.parts.map((p) => p.id)));
@@ -73,7 +75,10 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     return seen.get(key);
   };
   const extras = async (visit) => ({ photos: await pool(photosOf(visit).map((source) => () => look(visit, source)), 3), signatures: visit.signatures || {} });
-  const engine = createEngine({ store, template, decide, generate, extras });
+  const engine = createEngine({ store, template, decide, generate, extras, onChange: runlog ? (event) => runlog.change(event) : null });
+  // the hand-written answer keys of the recorded visits, by visit id
+  const keys = new Map();
+  if (existsSync(answersDir)) for (const f of readdirSync(answersDir).filter((f) => f.endsWith(".json"))) { try { const key = JSON.parse(readFileSync(join(answersDir, f), "utf8")); if (key.visit) keys.set(key.visit, key); } catch { /* a broken key is left out */ } }
   const lives = new Map(); // visit id -> promise of its live steps, worked out once
   const links = createLinks({ store, verifier: verifier || createVerifier({}) });
   /** What the homeowner is asked for: the required photo slots that are still open, with why. */
@@ -164,6 +169,18 @@ export function createApp({ decide, generate = null, listen = null, speak = null
 
   const routes = [
     ["GET", /^\/api\/health$/, async (req, res) => send(res, 200, { ok: true })],
+    // how we know: what the models were asked per visit, and how the result compares with the answer key
+    ["GET", /^\/api\/stats$/, async (req, res) => {
+      const totals = runlog ? await runlog.totals() : {};
+      const none = { requests: 0, cached: 0, ms: 0, tokens: 0, changes: 0 };
+      const visits = store.list().map((v) => {
+        const data = engine.peek(v.id), key = keys.get(v.id);
+        const { rows, ...score } = data && key ? scoreVisit(data.result, key) : {};
+        return { visit: v.id, name: v.name, ...(totals[v.id] || none), seconds: +(((totals[v.id] || none).ms) / 1000).toFixed(1), score: data && key ? score : null };
+      });
+      const sum = (k) => Object.values(totals).reduce((n, t) => n + (t[k] || 0), 0);
+      send(res, 200, { store: runlog?.store || "none", visits, total: { requests: sum("requests"), cached: sum("cached"), seconds: +(sum("ms") / 1000).toFixed(1), tokens: sum("tokens"), changes: sum("changes") } });
+    }],
     ["GET", /^\/api\/visits$/, async (req, res) => send(res, 200, { visits: store.list() })],
     ["POST", /^\/api\/visits$/, async (req, res) => {
       const json = await readJson(req);
@@ -378,13 +395,15 @@ export function createApp({ decide, generate = null, listen = null, speak = null
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { decide } = createDecider({ apiKey: process.env.GEMINI_API_KEY });
-  const { generate } = createGenerator({ apiKey: process.env.GEMINI_API_KEY });
-  const voice = process.env.GRADIUM_API_KEY ? { listen: createListener({ apiKey: process.env.GRADIUM_API_KEY }).listen, speak: createSpeaker({ apiKey: process.env.GRADIUM_API_KEY }).speak } : {};
-  const port = Number(process.env.PORT) || 8787;
   const env = process.env;
+  const runlog = createRunLog({ clickhouseUrl: env.CLICKHOUSE_URL || "", user: env.CLICKHOUSE_USER || "default", password: env.CLICKHOUSE_PASSWORD || "" });
+  const onCall = (row) => runlog.call(row);
+  const { decide } = createDecider({ apiKey: env.GEMINI_API_KEY, onCall });
+  const { generate } = createGenerator({ apiKey: env.GEMINI_API_KEY, onCall });
+  const voice = env.GRADIUM_API_KEY ? { listen: createListener({ apiKey: env.GRADIUM_API_KEY, onCall }).listen, speak: createSpeaker({ apiKey: env.GRADIUM_API_KEY, onCall }).speak } : {};
+  const port = Number(env.PORT) || 8787;
   const whatsapp = createWhatsApp({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_WHATSAPP_NUMBER });
   createServer(createApp({ decide, generate, ...voice, whatsapp, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "",
     verifier: createVerifier({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET }), publicBase: env.PUBLIC_BASE_URL || "",
-    vectorise: env.F13_BASE_URL && env.F13_API_KEY ? nodeVectoriser(env).vectorise : null })).listen(port, "127.0.0.1", () => console.log(`Kiebitz is on http://localhost:${port}`));
+    vectorise: env.F13_BASE_URL && env.F13_API_KEY ? nodeVectoriser(env, { onCall }).vectorise : null, runlog })).listen(port, "127.0.0.1", () => console.log(`Kiebitz is on http://localhost:${port}`));
 }
