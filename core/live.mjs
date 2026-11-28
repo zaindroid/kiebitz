@@ -33,11 +33,17 @@ export function changes(before, after) {
  * While the conversation is still going on, "not sure yet" is shown as not heard; only the last step
  * (`settle`) reports it as unclear. `heard` carries the last heard answer of every task from step to step.
  */
+const CLASHED = Symbol("clashed");
+
 export function keepHeard(heard, after, settle = false) {
   const kept = new Set();
   for (const [id, now] of Object.entries(after.tasks)) {
     const old = heard[id];
     const clash = now.state === "unclear" && (now.candidates || []).some((c) => c.from);
+    // a contradiction stays on the table until the end of the visit, so the item does not blink
+    const open = heard[CLASHED]?.[id];
+    if (open && !clash && !settle && now.state !== "unclear") { after.tasks[id] = { ...open, hidden: now.hidden }; continue; }
+    if (clash) (heard[CLASHED] ??= {})[id] = now;
     if (old && !clash && now.state !== "filled") { after.tasks[id] = { ...old, hidden: now.hidden }; kept.add(id); }
     else if (!old && !clash && now.state === "unclear" && !settle) after.tasks[id] = { ...now, state: "missing", value: null, valueLabel: null, candidates: undefined }; // not sure yet is not news
     else if (now.state === "filled") heard[id] = now;

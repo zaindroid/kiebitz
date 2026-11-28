@@ -135,8 +135,10 @@ test("live: a heard answer stays until another is heard or the conversation cont
   assert.equal(keepHeard({}, early).tasks.c.state, "missing");
   const end = unsure(); end.tasks.c = { id: "c", label: "C", state: "unclear", value: null, candidates: [{ value: "q", p: 0.4 }] };
   assert.equal(keepHeard({}, end, true).tasks.c.state, "unclear");
-  // a real contradiction turns it unclear, and after that it is open until heard again
+  // a real contradiction turns it unclear
   const clash = keepHeard(heard, step({ state: "unclear", value: null, candidates: [{ value: "x", from: "whole conversation" }, { value: "w", from: "one passage" }] }, { state: "filled", value: "z" }));
   assert.equal(clash.tasks.a.state, "unclear");
-  assert.equal(keepHeard(heard, step({ state: "missing", value: null }, { state: "filled", value: "z" })).tasks.a.state, "missing");
+  // the contradiction stays on the table while the visit runs; the last step shows what the full run says
+  assert.equal(keepHeard(heard, step({ state: "filled", value: "x" }, { state: "filled", value: "z" })).tasks.a.state, "unclear");
+  assert.equal(keepHeard(heard, step({ state: "filled", value: "x" }, { state: "filled", value: "z" }), true).tasks.a.state, "filled");
 });
