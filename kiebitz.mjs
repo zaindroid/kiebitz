@@ -4,6 +4,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { createDecider } from "./core/decide.mjs";
+import { createGenerator } from "./core/generate.mjs";
 import { runVisit, DEFAULTS } from "./core/visit.mjs";
 import { flatten } from "./core/checklist.mjs";
 import { makePassages } from "./core/passages.mjs";
@@ -30,7 +31,8 @@ if (dry) {
 
 const { decide, stats } = createDecider({ apiKey: process.env.GEMINI_API_KEY });
 const t0 = Date.now();
-const result = await runVisit({ template, transcript, decide });
+const text = createGenerator({ apiKey: process.env.GEMINI_API_KEY });
+const result = await runVisit({ template, transcript, decide, generate: text.generate });
 const secs = ((Date.now() - t0) / 1000).toFixed(1);
 
 const v = result.verdict;
@@ -50,8 +52,16 @@ for (const seg of result.segments) {
     console.log(`  ${mark[t.state]} ${t.label}${t.valueLabel ? " -> " + t.valueLabel : ""} (${t.confidence})${t.weakEvidence ? "  [no single line states this]" : ""}`);
     for (const e of t.evidence) console.log(`            [${Math.round(e.timeSeconds)}s] ${e.speaker}: ${e.text}  (line ${e.score.toFixed(2)})`);
     for (const x of t.other || []) for (const e of x.evidence) console.log(`            ${x.when} "${x.valueLabel}": [${Math.round(e.timeSeconds)}s] ${e.speaker}: ${e.text}  (line ${e.score.toFixed(2)})`);
-    if (debug) console.log(`            whole: ${t.whole.map((w) => `${w.valueLabel} ${w.p}`).join(", ")} | passages: ${t.votes.map((x) => `${x.at}s ${x.valueLabel} ${x.p}`).join("; ") || "none"}`);
+    if (debug && t.whole) console.log(`            whole: ${t.whole.map((w) => `${w.valueLabel} ${w.p}`).join(", ")} | passages: ${t.votes.map((x) => `${x.at}s ${x.valueLabel} ${x.p}`).join("; ") || "none"}`);
   }
 }
-console.log(`\n${secs}s. ${stats.requests} requests sent, ${stats.cached} from cache, ${stats.inputTokens} input tokens.`);
+const facts = Object.values(result.facts);
+if (facts.length) {
+  console.log("Also said, to compare with the photos");
+  for (const t of facts) {
+    console.log(`  ${mark[t.state]} ${t.label}${t.valueLabel ? " -> " + t.valueLabel : ""}`);
+    for (const e of t.evidence) console.log(`            [${Math.round(e.timeSeconds)}s] ${e.speaker}: ${e.text}  (line ${e.score.toFixed(2)})`);
+  }
+}
+console.log(`\n${secs}s. ${stats.requests + text.stats.requests} requests sent, ${stats.cached + text.stats.cached} from cache, ${stats.inputTokens + text.stats.inputTokens} input tokens.`);
 if (out) { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify(result, null, 1)); console.log(`Saved ${out}`); }

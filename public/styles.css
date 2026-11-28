@@ -41,6 +41,7 @@ h2,h3,h4{margin:0;color:var(--ink)}
 .conf{font:12px var(--mono);color:var(--muted)}
 .heading{font:600 13px var(--sans);color:var(--muted);text-transform:uppercase;letter-spacing:.05em;padding-top:12px}
 .note{color:var(--muted);font-size:13.5px}
+.value{margin-top:5px;color:var(--ink);font-size:14.5px}
 .options{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
 .opt{padding:3px 10px;border:1px solid var(--line);border-radius:999px;font-size:13.5px;color:var(--muted);background:var(--card)}
 .opt.on{border-color:var(--ok);background:var(--ok-bg);color:var(--ok);font-weight:600}

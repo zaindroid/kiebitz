@@ -5,6 +5,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDecider } from "./core/decide.mjs";
+import { createGenerator } from "./core/generate.mjs";
 import { runVisit } from "./core/visit.mjs";
 import { runLive } from "./core/live.mjs";
 
@@ -17,7 +18,7 @@ const SECURITY = {
   "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'",
 };
 
-export function createApp({ decide, dataDir = join(ROOT, "data", "reonic"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
+export function createApp({ decide, generate = null, dataDir = join(ROOT, "data", "reonic"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
   const runs = new Map(); // visit id -> promise of its result, so a visit is only worked out once
   const readJson = (name) => JSON.parse(readFileSync(join(dataDir, name), "utf8"));
   const send = (res, status, body, type = "application/json") => {
@@ -39,7 +40,7 @@ export function createApp({ decide, dataDir = join(ROOT, "data", "reonic"), publ
         if (!runs.has(id)) {
           const run = (async () => {
             const template = readJson(templateFile), transcript = readJson(id + ".json"), t0 = Date.now();
-            const result = await runVisit({ template, transcript, decide });
+            const result = await runVisit({ template, transcript, decide, generate });
             return { id, template, transcript, result, seconds: +((Date.now() - t0) / 1000).toFixed(1) };
           })();
           run.catch(() => runs.delete(id));
@@ -75,6 +76,7 @@ export function createApp({ decide, dataDir = join(ROOT, "data", "reonic"), publ
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { decide } = createDecider({ apiKey: process.env.GEMINI_API_KEY });
+  const { generate } = createGenerator({ apiKey: process.env.GEMINI_API_KEY });
   const port = Number(process.env.PORT) || 8787;
-  createServer(createApp({ decide })).listen(port, "127.0.0.1", () => console.log(`Kiebitz is on http://localhost:${port}`));
+  createServer(createApp({ decide, generate })).listen(port, "127.0.0.1", () => console.log(`Kiebitz is on http://localhost:${port}`));
 }

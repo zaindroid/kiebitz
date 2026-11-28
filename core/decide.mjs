@@ -7,21 +7,24 @@ import { join } from "node:path";
 const URL = "https://generativelanguage.googleapis.com/v1beta/decisions";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function createDecider({ apiKey, model = "gemini-decision-1", cacheDir = ".cache/decisions", fetchImpl = fetch, retries = 3 } = {}) {
+export function createDecider({ apiKey, model = "gemini-decision-1", cacheDir = ".cache/decisions", fetchImpl = fetch, retries = 3, onCall = null } = {}) {
   const stats = { requests: 0, cached: 0, inputTokens: 0, ms: 0 };
-  async function decide(input, questions) {
+  // `info` ({visit, pass}) is only passed on to onCall, for the run log.
+  async function decide(input, questions, info = {}) {
     const body = JSON.stringify({ model, input, questions });
     const file = cacheDir ? join(cacheDir, createHash("sha256").update(body).digest("hex").slice(0, 32) + ".json") : null;
-    if (file && existsSync(file)) { stats.cached++; return JSON.parse(readFileSync(file, "utf8")).answers; }
+    if (file && existsSync(file)) { stats.cached++; onCall?.({ ...info, model, ms: 0, tokens: 0, cached: true }); return JSON.parse(readFileSync(file, "utf8")).answers; }
     if (!apiKey) throw new Error("GEMINI_API_KEY is not set, and this request is not in the cache.");
     for (let attempt = 0; ; attempt++) {
       const t0 = Date.now();
       const res = await fetchImpl(URL, { method: "POST", headers: { "x-goog-api-key": apiKey, "content-type": "application/json" }, body });
-      stats.ms += Date.now() - t0;
+      const ms = Date.now() - t0;
+      stats.ms += ms;
       if ((res.status === 429 || res.status >= 500) && attempt < retries) { await sleep(600 * 2 ** attempt); continue; }
       const json = await res.json();
       if (!res.ok) throw new Error(`Decisions API ${res.status}: ${String(json.error?.message || "").slice(0, 300)}`);
       stats.requests++; stats.inputTokens += json.usage?.total_input_tokens || 0;
+      onCall?.({ ...info, model, ms, tokens: json.usage?.total_input_tokens || 0, cached: false });
       if (file) { mkdirSync(cacheDir, { recursive: true }); writeFileSync(file, JSON.stringify({ answers: json.answers, usage: json.usage })); }
       return json.answers;
     }

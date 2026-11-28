@@ -77,7 +77,14 @@ function renderItem(item, data) {
           return el("div", { class: "part", "data-task": p.id }, el("span", { text: p.text }), el("span", { class: `badge ${cls}`, text: word }), el("span", { class: "conf", text: t.confidence.toFixed(2) }), evidence(t));
         }));
     }
-    case "Freetext": return el("div", { class: "item" }, el("div", { class: "item-head" }, el("span", { class: "item-title", text: clean(item.title) }), el("span", { class: "badge quiet", text: item.required ? "Text, required" : "Text" })), el("div", { class: "note", text: "Not filled yet." }));
+    case "Freetext": {
+      const t = tasks[item.id];
+      if (!t) return el("div", { class: "item" }, el("div", { class: "item-head" }, el("span", { class: "item-title", text: clean(item.title) }), el("span", { class: "badge quiet", text: item.required ? "Text, required" : "Text" })), el("div", { class: "note", text: "Not filled yet." }));
+      return el("div", { class: "item", "data-task": item.id },
+        el("div", { class: "item-head" }, el("span", { class: "item-title", text: clean(item.title) }), t.state === "filled" ? badge(t) : el("span", { class: `badge ${item.required ? "miss" : "quiet"}`, text: item.required ? "Missing" : "Not mentioned" })),
+        t.state === "filled" ? el("div", { class: "value", text: t.value }) : el("div", { class: "note", text: item.required ? "Nobody said this during the visit. Required." : "Nobody said this during the visit." }),
+        evidence(t));
+    }
     case "Image": return el("div", { class: "item" }, el("div", { class: "item-title", text: clean(item.title) }),
       el("div", { class: "slots" }, item.parts.map((p) => el("div", { class: "slot" }, el("b", { text: clean(p.title) || clean(item.title) }), p.required ? "No photo yet. Required." : "No photo yet."))));
     case "Signature": return el("div", { class: "item" }, el("div", { class: "note", text: `${clean(item.title)}: signed by a person on the device, never filled in automatically.` }));
@@ -95,7 +102,7 @@ function renderVerdict(data) {
     v.toConfirm.map((c, i) => [i ? "; " : "", el("button", { class: "link", type: "button", onclick: () => jumpTo(c.id), text: `${c.label}: ${c.now}, but ${c.other.map((x) => `${x.when} ${x.valueLabel}`).join(", ")}` })])));
   if (v.optional.length) box.append(el("div", { class: "sub" }, "Unclear, not required: ",
     v.optional.map((c, i) => [i ? "; " : "", el("button", { class: "link", type: "button", onclick: () => jumpTo(c.id), text: c.label })])));
-  box.append(el("div", { class: "rest", text: `Not checked yet: ${v.pending.photos} photo slots and ${v.pending.text} text fields. ${v.pending.signatures} signatures are for a person.` }));
+  box.append(el("div", { class: "rest", text: `Not checked yet: ${v.pending.photos} photo slots${v.pending.text ? ` and ${v.pending.text} text fields` : ""}. ${v.pending.signatures} signatures are for a person.` }));
 }
 
 function lineRow(s, used, fresh) {

@@ -5,12 +5,14 @@
 //   pass 1  the whole conversation, all questions, one request
 //   pass 2  each passage on its own, all questions, one request per passage
 //   pass 3  for each answer, which line of its passage states it
+//   text    free-text items, when a text model is given: one request, then a line check per value
 //
 // Combining the passes is plain code (see combine), so the same inputs always give the same result.
 import { flatten, visibility, tasksOf } from "./checklist.mjs";
 import { makePassages, transcriptText } from "./passages.mjs";
 import { transcriptQuestions, NOT_STATED } from "./questions.mjs";
 import { pool } from "./decide.mjs";
+import { readValues } from "./values.mjs";
 
 export const DEFAULTS = {
   passageMin: 0.7,   // a passage counts as stating an option from this probability
@@ -52,15 +54,15 @@ export function combine(votes, globalRanked, o) {
   return { state: "filled", value, confidence: Math.max(...mine.map((v) => v.p)), passages: mine.map((v) => v.passage).reverse(), others };
 }
 
-export async function runVisit({ template, transcript, decide, options = {} }) {
+export async function runVisit({ template, transcript, decide, generate = null, options = {} }) {
   const o = { ...DEFAULTS, ...options };
   const items = flatten(template);
   const { questions, meta } = transcriptQuestions(items);
   const ids = Object.keys(questions);
   const passages = makePassages(transcript.segments, o.passageSize, o.overlap);
 
-  const global = await decide([{ type: "text", text: `Transcript of a site visit: ${transcript.meetingName || ""}\n\n${transcriptText(transcript)}` }], questions);
-  const perPassage = await pool(passages.map((p) => () => decide([{ type: "text", text: `Part of a site visit conversation.\n\n${p.text}` }], questions)), o.concurrency);
+  const global = await decide([{ type: "text", text: `Transcript of a site visit: ${transcript.meetingName || ""}\n\n${transcriptText(transcript)}` }], questions, { pass: "whole" });
+  const perPassage = await pool(passages.map((p) => () => decide([{ type: "text", text: `Part of a site visit conversation.\n\n${p.text}` }], questions, { pass: "passage" })), o.concurrency);
 
   const findings = {};
   for (const id of ids) {
@@ -88,7 +90,7 @@ export async function runVisit({ template, transcript, decide, options = {} }) {
       keys.push({ id, value, li });
       qs[key] = { type: "noul", instructions: `Does the line that starts with [${Math.round(line.timeSeconds)}s] itself state the fact behind this answer? Question: ${meta[id].label}. Answer: ${labelOf(id, value)}.` };
     }));
-    const answers = await decide([{ type: "text", text: `Part of a site visit conversation.\n\n${p.text}` }], qs);
+    const answers = await decide([{ type: "text", text: `Part of a site visit conversation.\n\n${p.text}` }], qs, { pass: "line" });
     const best = new Map();
     keys.forEach(({ id, value, li }, k) => {
       const score = answers[`e${k}`]?.noul ?? 0, tag = `${id}|${value}`;
@@ -120,6 +122,11 @@ export async function runVisit({ template, transcript, decide, options = {} }) {
     };
   }
 
+  // free-text items: asked of a text model, then every value is checked against its line (see values.mjs).
+  // Without a text model they stay open and are counted as still to do.
+  const read = generate ? await readValues({ items, transcript, generate, decide, options: { lineMin: o.lineMin, passageSize: o.passageSize, overlap: o.overlap, concurrency: o.concurrency } }) : null;
+  if (read) Object.assign(tasks, read.tasks);
+
   // template rules: show/hide, then which segments are ready
   const partFilled = (itemId, partId) => {
     const radio = tasks[itemId], box = tasks[partId];
@@ -147,8 +154,8 @@ export async function runVisit({ template, transcript, decide, options = {} }) {
     }
   }
   return {
-    meetingName: transcript.meetingName || null, tasks, segments, hiddenItems: [...hiddenItems],
+    meetingName: transcript.meetingName || null, tasks, facts: read?.facts || {}, segments, hiddenItems: [...hiddenItems],
     verdict: { ready: blockers.length === 0, blockers, toConfirm, optional, pending },
-    counts: { questions: ids.length, passages: passages.length, quoteRequests: quoteJobs.length },
+    counts: { questions: ids.length, passages: passages.length, quoteRequests: quoteJobs.length, textFields: read?.counts.fields || 0 },
   };
 }
