@@ -98,18 +98,20 @@ function renderVerdict(data) {
   box.append(el("div", { class: "rest", text: `Not checked yet: ${v.pending.photos} photo slots and ${v.pending.text} text fields. ${v.pending.signatures} signatures are for a person.` }));
 }
 
+function lineRow(s, used, fresh) {
+  const row = el("div", { class: `line${used ? " used" : ""}${fresh ? " new" : ""}` }, el("span", { class: "when", text: clock(s.timeSeconds) }), el("span", null, el("span", { class: "who", text: s.speaker + ": " }), s.text));
+  lineNodes.set(s.timeSeconds, row);
+  return row;
+}
+
 function render(data) {
-  $("timing").textContent = `${data.result.counts.questions} questions, ${data.result.counts.passages} passages, ${data.seconds}s`;
-  renderVerdict(data);
+  $("timing").textContent = data.live ? "" : `${data.result.counts.questions} questions, ${data.result.counts.passages} passages, ${data.seconds}s`;
+  if (data.live) renderLiveVerdict(data); else renderVerdict(data);
 
   const used = new Set();
   for (const t of Object.values(data.result.tasks)) for (const e of [...(t.evidence || []), ...(t.other || []).flatMap((o) => o.evidence || [])]) used.add(e.timeSeconds);
   lineNodes = new Map();
-  $("lines").replaceChildren(...data.transcript.segments.map((s) => {
-    const row = el("div", { class: `line${used.has(s.timeSeconds) ? " used" : ""}` }, el("span", { class: "when", text: clock(s.timeSeconds) }), el("span", null, el("span", { class: "who", text: s.speaker + ": " }), s.text));
-    lineNodes.set(s.timeSeconds, row);
-    return row;
-  }));
+  $("lines").replaceChildren(...data.transcript.segments.map((s) => lineRow(s, used.has(s.timeSeconds))));
 
   const hidden = new Set(data.result.hiddenItems);
   $("checklist").replaceChildren(...data.template.blocks.map((block, b) => {
@@ -125,6 +127,71 @@ function render(data) {
         shown.map((item) => renderItem(item, data)));
     }));
   }));
+}
+
+// ---- live playback: the conversation comes in line by line and the checklist follows ----
+let live = null;
+
+function renderLiveVerdict(data) {
+  const v = data.result.verdict, box = $("verdict"), tasks = Object.values(data.result.tasks).filter((t) => !t.hidden);
+  const filled = tasks.filter((t) => t.state === "filled").length;
+  box.replaceChildren();
+  box.dataset.state = "live";
+  box.append(el("h2", { text: `Listening. ${filled} of ${tasks.length} answers heard, ${v.blockers.length} required still open.` }));
+  if (data.feed.length) box.append(el("div", { class: "feed" }, data.feed.slice(0, 4).map((c) => el("div", { class: "row" },
+    el("button", { class: "link", type: "button", onclick: () => jumpTo(c.id), text: c.label }), c.to === "filled" ? [" is ", el("b", { text: c.valueLabel })] : c.to === "unclear" ? " is unclear" : " is open again"))));
+  const bar = el("i"); bar.style.width = `${Math.round(data.progress * 100)}%`;
+  box.append(el("div", { class: "progress" }, bar));
+}
+
+function stopLive(showFinal) {
+  if (!live) return;
+  clearTimeout(live.timer);
+  const id = live.id; live = null;
+  $("play").textContent = "Play as live visit"; $("play").dataset.on = ""; $("clock").textContent = "";
+  if (showFinal) load(id);
+}
+
+async function playLive(id) {
+  stopLive(false);
+  $("play").textContent = "Stop"; $("play").dataset.on = "1";
+  $("verdict").replaceChildren(el("h2", { text: "Getting the visit ready…" })); $("verdict").dataset.state = "";
+  $("checklist").replaceChildren(); $("lines").replaceChildren(); $("timing").textContent = "";
+  const run = (live = { id, timer: 0 });
+  let data;
+  try {
+    const res = await fetch(`/api/live?id=${encodeURIComponent(id)}`);
+    data = await res.json();
+    if (!res.ok) throw new Error(data.error || "The visit could not be read.");
+  } catch (error) {
+    if (live === run) { stopLive(false); $("verdict").replaceChildren(el("h2", { text: "This visit could not be read." }), el("div", { class: "sub", text: error.message })); }
+    return;
+  }
+  if (live !== run) return;
+  const lines = data.transcript.segments, steps = data.steps, feed = [];
+  let shown = 0, step = 0;
+  const show = () => {
+    render({ live: true, template: data.template, transcript: { segments: lines.slice(0, shown) }, result: steps[step].result, feed, progress: shown / lines.length });
+    $("lines").scrollTop = $("lines").scrollHeight;
+  };
+  const tick = () => {
+    if (live !== run) return;
+    if (shown >= lines.length) { stopLive(true); return; }
+    const line = lines[shown++];
+    $("lines").append(lineRow(line, false, true));
+    $("lines").scrollTop = $("lines").scrollHeight;
+    $("clock").textContent = clock(line.timeSeconds);
+    if (steps[step + 1] && steps[step + 1].upTo <= shown) {
+      step++;
+      feed.unshift(...steps[step].changed.slice().reverse());
+      show();
+      for (const c of steps[step].changed) { const node = document.querySelector(`[data-task="${CSS.escape(c.id)}"]`); if (node) node.classList.add("flash"); }
+    }
+    const gap = shown < lines.length ? (lines[shown].timeSeconds - line.timeSeconds) * 1000 / Number($("speed").value) : 600;
+    run.timer = setTimeout(tick, Math.max(60, Math.min(900, gap)));
+  };
+  show();
+  run.timer = setTimeout(tick, 400);
 }
 
 async function load(id) {
@@ -145,6 +212,7 @@ async function load(id) {
   const { visits } = await (await fetch("/api/visits")).json();
   const select = $("visit");
   select.replaceChildren(...visits.map((v) => el("option", { value: v.id, text: v.name })));
-  select.addEventListener("change", () => load(select.value));
+  select.addEventListener("change", () => { stopLive(false); load(select.value); });
+  $("play").addEventListener("click", () => (live ? stopLive(true) : playLive(select.value)));
   if (visits.length) { select.value = visits.at(-1).id; load(select.value); }
 })();

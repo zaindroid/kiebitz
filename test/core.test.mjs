@@ -100,3 +100,17 @@ test("show/hide follows the template: the permit slot appears only for a listed 
   assert.equal(hidden.hiddenItems.has("permit"), true);
   assert.equal(tasksOf(flatten(template).find((i) => i.id === "sig"))[0].person, true);
 });
+
+test("live: the checklist follows the conversation and never looks ahead", async () => {
+  const { runLive, checkpoints } = await import("../core/live.mjs");
+  assert.deepEqual(checkpoints(30), [14, 24, 30]);
+  assert.deepEqual(checkpoints(5), [5]);
+  const template = { blocks: [{ name: "B", segments: [{ name: "S", items: [
+    { id: "tile", type: "Radio", title: "Tile type", required: true, parts: [{ id: "flat", text: "Flat tile" }, { id: "pan", text: "Pantile" }] }] }] }] };
+  const segments = Array.from({ length: 30 }, (_, i) => ({ timeSeconds: i * 10, speaker: "A", text: i === 20 ? "It is pantile." : "Nothing here." }));
+  const steps = await runLive({ template, transcript: { meetingName: "t", segments }, decide: fakeDecide });
+  assert.deepEqual(steps.map((s) => s.upTo), [0, 14, 24, 30]);
+  assert.deepEqual(steps.map((s) => s.result.tasks.tile.state), ["missing", "missing", "filled", "filled"]);
+  assert.deepEqual(steps[2].changed.map((c) => [c.id, c.to, c.valueLabel]), [["tile", "filled", "Pantile"]]);
+  assert.equal(steps[2].result.tasks.tile.votes, undefined);
+});

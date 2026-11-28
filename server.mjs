@@ -6,6 +6,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDecider } from "./core/decide.mjs";
 import { runVisit } from "./core/visit.mjs";
+import { runLive } from "./core/live.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg" };
@@ -45,6 +46,20 @@ export function createApp({ decide, dataDir = join(ROOT, "data", "reonic"), publ
           runs.set(id, run);
         }
         return send(res, 200, await runs.get(id));
+      }
+      if (url.pathname === "/api/live") { // the same visit, step by step as the conversation goes on
+        const id = url.searchParams.get("id") || "";
+        if (!/^transcript-[a-z0-9-]+$/.test(id) || !existsSync(join(dataDir, id + ".json"))) return send(res, 404, { error: "Unknown visit." });
+        const key = "live:" + id;
+        if (!runs.has(key)) {
+          const run = (async () => {
+            const template = readJson(templateFile), transcript = readJson(id + ".json");
+            return { id, template, transcript, steps: await runLive({ template, transcript, decide }) };
+          })();
+          run.catch(() => runs.delete(key));
+          runs.set(key, run);
+        }
+        return send(res, 200, await runs.get(key));
       }
       let rel;
       try { rel = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname.slice(1)); } catch { return send(res, 400, "Bad request", "text/plain; charset=utf-8"); }
