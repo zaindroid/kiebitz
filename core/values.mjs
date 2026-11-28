@@ -7,7 +7,7 @@
 // So a value only ever reaches the checklist together with an exact transcript line. A later value
 // replaces an earlier one; the earlier one is kept under `other`, as for closed questions.
 import { clean } from "./checklist.mjs";
-import { makePassages, quoteOf as lineQuote } from "./passages.mjs";
+import { makePassages, quoteOf as lineQuote, oneLine } from "./passages.mjs";
 import { pool } from "./decide.mjs";
 
 /** Things the checklist has no field for but a photo slot asks to be readable. Compared with photos later. */
@@ -52,7 +52,7 @@ const schemaFor = (fields) => ({ type: "OBJECT", required: fields.map((f) => f.k
 export const checkQuestion = (seconds, label, value) =>
   `Is this value said in the line that starts with [${seconds}s]? Numbers may be spelled out in words, and the speaker may be unsure. Field: ${label}. Value: ${value}.`;
 
-const promptLine = (s) => `[${s.timeSeconds}] ${s.speaker}: ${s.text}`;
+const promptLine = (s) => `[${s.timeSeconds}] ${s.speaker}: ${oneLine(s.text)}`;
 
 /** The index of the line a model pointed at, or -1. The seconds must be those of a real line. */
 export function lineAt(segments, seconds) {

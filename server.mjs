@@ -10,6 +10,8 @@ import { runLive } from "./core/live.mjs";
 import { createStore, transcriptOf, parseLines } from "./core/store.mjs";
 import { createListener } from "./core/listen.mjs";
 import { createSpeaker } from "./core/speak.mjs";
+import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply } from "./core/whatsapp.mjs";
+import { sniff } from "./core/uploads.mjs";
 import { createEngine } from "./core/engine.mjs";
 import { checkUpload, LIMITS } from "./core/uploads.mjs";
 import { flatten } from "./core/checklist.mjs";
@@ -48,7 +50,7 @@ const readJson = async (req, limit = 256 * 1024) => {
   throw fail(400, "The request is not valid JSON.");
 };
 
-export function createApp({ decide, generate = null, listen = null, speak = null, samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
+export function createApp({ decide, generate = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
   const template = JSON.parse(readFileSync(join(dataDir, templateFile), "utf8"));
   const store = createStore({ dir: visitsDir, seedDir: dataDir });
   const items = flatten(template), partIds = new Set(items.filter((i) => i.type === "Image").flatMap((i) => i.parts.map((p) => p.id)));
@@ -72,6 +74,66 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     res.writeHead(status, { ...SECURITY, "content-type": type, "cache-control": "no-store" });
     res.end(typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
   };
+
+  // ---- WhatsApp ----
+  /** One message with what came attached to it -> sources of the visit. Returns what was added. */
+  async function takeMessage(id, { sender, at, text, media, uuid = null }) {
+    const added = { messages: 0, photos: 0, voice: 0, skipped: 0 };
+    const extra = { sentAt: at, ...(uuid ? { uuid } : {}) };
+    if (text) { store.addLines(id, [{ speaker: sender, text }], { kind: "message", origin: "whatsapp", extra }); added.messages++; }
+    if (media) {
+      const type = sniff(media);
+      if (type?.kind === "photo" && media.length <= LIMITS.photo) { store.addFile(id, media, type, { origin: "whatsapp", extra: { sender, ...extra } }); added.photos++; }
+      else if (type?.kind === "audio" && media.length <= LIMITS.audio && listen && ["audio/ogg", "audio/wav"].includes(type.mime)) { // a voice message: written down, then a message like any other
+        const heard = await listen(media, type.mime);
+        if (heard.text) { store.addLines(id, [{ speaker: sender, text: heard.text }], { kind: "message", origin: "whatsapp-voice", extra }); added.voice++; } else added.skipped++;
+      } else added.skipped++;
+    }
+    return added;
+  }
+  async function importChat(req, id) {
+    const body = await readBody(req, 60 * 1024 * 1024);
+    let files = [], chat;
+    if (body.length > 4 && body.readUInt32LE(0) === 0x04034b50) {
+      files = unzip(body);
+      chat = files.find((f) => /_chat\.txt$/i.test(f.name)) || files.find((f) => /\.txt$/i.test(f.name));
+      if (!chat) throw fail(400, "There is no chat text in this zip.");
+      chat = chat.data;
+    } else chat = body;
+    if (chat.length > LIMITS.text) throw fail(413, "The chat text is too large. The limit is 2 MB.");
+    checkUpload(chat, "text");
+    const messages = parseChat(chat.toString("utf8")).slice(0, 5000);
+    if (!messages.length) throw fail(400, "No messages were found in this chat export.");
+    const total = { messages: 0, photos: 0, voice: 0, skipped: 0 };
+    for (const msg of messages) {
+      const media = msg.attachment ? files.find((f) => f.name === msg.attachment)?.data : null;
+      if (msg.attachment && !media) total.skipped++;
+      const added = await takeMessage(id, { ...msg, media });
+      for (const k of Object.keys(total)) total[k] += added[k];
+    }
+    return total;
+  }
+  /** A webhook is taken only when Vonage signed it, or when it carries the shared secret in its address. */
+  const fromVonage = (req, url, body) => signedByVonage(req.headers.authorization, body, signatureSecret) || sameSecret(url.searchParams.get("key"), webhookSecret);
+  async function inbound(req, url) {
+    const body = await readBody(req, 256 * 1024);
+    if (!fromVonage(req, url, body)) throw fail(401, "This request is not signed.");
+    let msg;
+    try { msg = JSON.parse(body.toString("utf8")); } catch { throw fail(400, "The request is not valid JSON."); }
+    const visit = msg?.channel === "whatsapp" || !msg?.channel ? store.byPhone(msg?.from) : null;
+    if (!visit) return { ignored: true }; // a number that is not linked to a visit
+    const uuid = String(msg.message_uuid || "").slice(0, 80);
+    if (uuid && visit.sources.some((x) => x.uuid === uuid)) return { ignored: true }; // delivered twice
+    const sender = String(msg.profile?.name || "Customer").slice(0, 60), at = String(msg.timestamp || new Date().toISOString()).slice(0, 40);
+    const mediaUrl = msg.message_type === "image" ? msg.image?.url : msg.message_type === "audio" ? msg.audio?.url : null;
+    const media = mediaUrl && whatsapp ? await whatsapp.fetchMedia(mediaUrl, msg.message_type === "image" ? LIMITS.photo : LIMITS.audio) : null;
+    const text = msg.message_type === "text" ? String(msg.text ?? "") : String(msg.image?.caption ?? "");
+    const added = await takeMessage(visit.id, { sender, at, text: text.trim(), media, uuid });
+    if (!added.messages && !added.photos && !added.voice) return { ignored: true };
+    // answer with what is still missing, once the visit has been worked out again
+    engine.touch(visit.id).then(() => { const data = engine.peek(visit.id); if (data && whatsapp) return whatsapp.send(msg.from, missingReply(data.result)); }).catch((error) => console.error(error.message || error));
+    return { ok: true, visit: visit.id, ...added };
+  }
 
   /** A line, several lines, or a whole transcript, as JSON or as plain text. */
   async function addText(req, id) {
@@ -142,6 +204,26 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const off = engine.subscribe(id, (event) => write("result", event));
       const beat = setInterval(() => res.write(": still here\n\n"), 25000);
       req.on("close", () => { off(); clearInterval(beat); });
+    }],
+    // WhatsApp: an exported chat with its media, and live messages from the Vonage sandbox
+    ["POST", /^\/api\/visits\/([a-z0-9-]+)\/chat$/, async (req, res, [id]) => {
+      store.get(id);
+      const added = await importChat(req, id);
+      engine.touch(id);
+      send(res, 201, added);
+    }],
+    ["POST", /^\/api\/visits\/([a-z0-9-]+)\/phone$/, async (req, res, [id]) => {
+      store.get(id);
+      const phone = String((await readJson(req)).phone ?? "").replace(/[^\d+]/g, "").slice(0, 20);
+      if (phone && phone.replace(/\D/g, "").length < 8) throw fail(400, "Give the number with its country code.");
+      store.update(id, { phone: phone || null });
+      send(res, 200, { phone: !!phone });
+    }],
+    ["POST", /^\/webhooks\/inbound$/, async (req, res, _, url) => send(res, 200, await inbound(req, url))],
+    ["POST", /^\/webhooks\/status$/, async (req, res, _, url) => {
+      const body = await readBody(req, 256 * 1024);
+      if (!fromVonage(req, url, body)) throw fail(401, "This request is not signed.");
+      send(res, 200, { ok: true });
     }],
     // voice: audio in, text with times out; text in, audio out
     ["POST", /^\/api\/listen$/, async (req, res) => {
@@ -215,5 +297,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const { generate } = createGenerator({ apiKey: process.env.GEMINI_API_KEY });
   const voice = process.env.GRADIUM_API_KEY ? { listen: createListener({ apiKey: process.env.GRADIUM_API_KEY }).listen, speak: createSpeaker({ apiKey: process.env.GRADIUM_API_KEY }).speak } : {};
   const port = Number(process.env.PORT) || 8787;
-  createServer(createApp({ decide, generate, ...voice })).listen(port, "127.0.0.1", () => console.log(`Kiebitz is on http://localhost:${port}`));
+  const env = process.env;
+  const whatsapp = createWhatsApp({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_WHATSAPP_NUMBER });
+  createServer(createApp({ decide, generate, ...voice, whatsapp, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "" })).listen(port, "127.0.0.1", () => console.log(`Kiebitz is on http://localhost:${port}`));
 }

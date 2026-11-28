@@ -15,6 +15,7 @@ function el(tag, props, ...kids) {
 }
 const clean = (text) => String(text ?? "").replace(/<[^>]+>|\*\*/g, "").replace(/\s+/g, " ").trim();
 const clock = (s) => { const t = Math.round(s); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+const sentAt = (at) => { const d = new Date(at); return Number.isNaN(d.getTime()) ? String(at ?? "") : d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
 const STATE = { filled: ["ok", "Filled"], missing: ["miss", "Missing"], unclear: ["warn", "Unclear"] };
 
 let lineNodes = new Map(); // timeSeconds -> transcript row
@@ -35,7 +36,7 @@ function jumpTo(id) {
 
 function quote(e, kind) {
   return el("button", { class: `quote${kind ? " " + kind : ""}${e.sure === false ? " weak" : ""}`, type: "button", title: "Show in the conversation", onclick: () => showLine(e.timeSeconds) },
-    el("span", { class: "when", text: clock(e.timeSeconds) }), `${e.speaker}: ${e.text}`);
+    el("span", { class: "when", text: e.message ? `WhatsApp, ${sentAt(e.at)}` : clock(e.timeSeconds) }), `${e.speaker}: ${e.text}`);
 }
 function evidence(task) {
   const out = [];
@@ -160,7 +161,7 @@ function renderVerdict(data) {
 }
 
 function lineRow(s, used, fresh) {
-  const row = el("div", { class: `line${used ? " used" : ""}${fresh ? " new" : ""}` }, el("span", { class: "when", text: clock(s.timeSeconds) }), el("span", null, el("span", { class: "who", text: s.speaker + ": " }), s.text));
+  const row = el("div", { class: `line${used ? " used" : ""}${fresh ? " new" : ""}` }, el("span", { class: "when", text: s.message ? "chat" : clock(s.timeSeconds), title: s.message ? `WhatsApp, ${sentAt(s.at)}` : null }), el("span", null, el("span", { class: "who", text: s.speaker + ": " }), s.text));
   lineNodes.set(s.timeSeconds, row);
   return row;
 }

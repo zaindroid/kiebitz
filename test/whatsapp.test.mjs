@@ -1,0 +1,131 @@
+// WhatsApp: exported chats, the zip they come in, and live messages through signed webhooks.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHmac, createHash } from "node:crypto";
+import { deflateRawSync } from "node:zlib";
+import { readFileSync } from "node:fs";
+import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply } from "../core/whatsapp.mjs";
+import { fakePhoto } from "./fake.mjs";
+import { startApp, until } from "./helpers.mjs";
+
+/** A small zip writer for the tests: the first file stored, the others deflated. */
+function zip(files) {
+  const locals = [], central = [];
+  let offset = 0;
+  files.forEach(([name, data], i) => {
+    const body = i ? deflateRawSync(data) : data, n = Buffer.from(name);
+    const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(i ? 8 : 0, 8); local.writeUInt32LE(body.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(n.length, 26);
+    const dir = Buffer.alloc(46); dir.writeUInt32LE(0x02014b50, 0); dir.writeUInt16LE(i ? 8 : 0, 10); dir.writeUInt32LE(body.length, 20); dir.writeUInt32LE(data.length, 24); dir.writeUInt16LE(n.length, 28); dir.writeUInt32LE(offset, 42);
+    locals.push(local, n, body); central.push(dir, n);
+    offset += 30 + n.length + body.length;
+  });
+  const dirSize = central.reduce((sum, b) => sum + b.length, 0), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(dirSize, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, ...central, end]);
+}
+const jwt = (body, secret, claims = {}) => {
+  const part = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const head = `${part({ alg: "HS256", typ: "JWT" })}.${part({ iat: Math.floor(Date.now() / 1000), payload_hash: createHash("sha256").update(body).digest("hex"), ...claims })}`;
+  return `Bearer ${head}.${createHmac("sha256", secret).update(head).digest("base64url")}`;
+};
+
+test("an exported chat is read in both formats, with multi-line messages and attachments", () => {
+  const bracket = parseChat(readFileSync(new URL("../data/samples/whatsapp/_chat.txt", import.meta.url), "utf8"));
+  assert.equal(bracket.length, 7);                                      // the encryption notice is not a message
+  assert.deepEqual(bracket[2], { sender: "Peter Hoffmann", at: "2026-11-28T09:21:15", text: "Good morning. No, the building is not listed.\nThere is no heritage protection on it, I checked with the town.", attachment: null });
+  assert.deepEqual(bracket[5], { sender: "Peter Hoffmann", at: "2026-11-28T09:31:05", text: "", attachment: "00000007-PHOTO-2026-11-28-09-31-05.jpg" });
+  const dash = parseChat(["11/28/26, 2:03 PM - Tom Berger: The roof is pantile.", "second line", "11/28/26, 2:05 PM - Anna added Ben", "11/28/26, 12:10 AM - Anna: IMG-20261128-WA0001.jpg (file attached)", "11/28/26, 2:06 PM - Anna: <Media omitted>"].join("\r\n"));
+  assert.deepEqual(dash, [{ sender: "Tom Berger", at: "2026-11-28T14:03:00", text: "The roof is pantile.\nsecond line", attachment: null }, { sender: "Anna", at: "2026-11-28T00:10:00", text: "", attachment: "IMG-20261128-WA0001.jpg" }]);
+  assert.deepEqual(parseChat("28/11/2026, 14:03 - Tom: Hello").map((m) => m.at), ["2026-11-28T14:03:00"]);
+  assert.deepEqual(parseChat("no chat here"), []);
+});
+
+test("the zip is unpacked with limits, and names are never paths", () => {
+  const files = unzip(zip([["_chat.txt", Buffer.from("hello")], ["../../evil/photo.jpg", fakePhoto("x")]]));
+  assert.deepEqual(files.map((f) => [f.name, f.data.length]), [["_chat.txt", 5], ["photo.jpg", fakePhoto("x").length]]);
+  assert.throws(() => unzip(Buffer.from("not a zip at all, just some text")), /not a zip/);
+  assert.throws(() => unzip(zip([["a.txt", Buffer.from("x")], ["big.bin", Buffer.alloc(5000)]]), { maxFile: 1000 }), /too large/);
+});
+
+test("server: an imported chat fills an item with the message as evidence, and its photo goes to its slot", async () => {
+  const t = await startApp();
+  try {
+    const { data: { id } } = await t.call("/api/visits", { method: "POST", json: {} });
+    const chat = ["[28.11.26, 09:21:15] Peter Hoffmann: Looking at it now, the roof is pantile.", "[28.11.26, 09:31:05] Peter Hoffmann: <attached: 00000007-PHOTO-2026-11-28-09-31-05.jpg>", "[28.11.26, 09:32:00] Peter Hoffmann: <attached: missing.jpg>"].join("\n");
+    const sent = await t.call(`/api/visits/${id}/chat`, { method: "POST", body: zip([["WhatsApp Chat/_chat.txt", Buffer.from(chat)], ["00000007-PHOTO-2026-11-28-09-31-05.jpg", fakePhoto("slot=Roof surfaces")]]), headers: { "content-type": "application/zip" } });
+    assert.deepEqual([sent.status, sent.data], [201, { messages: 1, photos: 1, voice: 0, skipped: 1 }]);
+    const data = await until(async () => { const d = (await t.call(`/api/visits/${id}`)).data; return d.result.tasks.tile.state === "filled" && d.result.slots["roof-slot"].state === "filled" && d; });
+    const quote = data.result.tasks.tile.evidence[0];
+    assert.deepEqual([quote.speaker, quote.text, quote.message, quote.at, quote.origin], ["Peter Hoffmann", "Looking at it now, the roof is pantile.", true, "2026-11-28T09:21:15", "whatsapp"]);
+    // the plain text file alone works too
+    const plain = await t.call(`/api/visits/${id}/chat`, { method: "POST", body: "28/11/2026, 14:03 - Tom: The pitch is 35 degrees.", headers: { "content-type": "text/plain" } });
+    assert.equal(plain.data.messages, 1);
+    assert.equal((await t.call(`/api/visits/${id}/chat`, { method: "POST", body: "nothing to see", headers: { "content-type": "text/plain" } })).status, 400);
+  } finally { await t.close(); }
+});
+
+test("server: a signed inbound message from a linked number fills the item and gets a short reply", async () => {
+  const replies = [];
+  const whatsapp = { send: async (to, text) => { replies.push([to, text]); return { sent: true }; }, fetchMedia: async (url) => { assert.equal(url, "https://api.nexmo.com/v1/files/abc"); return fakePhoto("slot=Roof surfaces"); } };
+  const t = await startApp({ whatsapp, signatureSecret: "sig-secret", webhookSecret: "url-secret" });
+  try {
+    const { data: { id } } = await t.call("/api/visits", { method: "POST", json: { name: "Linked", phone: "+49 170 1234567" } });
+    const post = (body, headers) => t.call("/webhooks/inbound", { method: "POST", body, headers: { "content-type": "application/json", ...headers } });
+    const text = JSON.stringify({ channel: "whatsapp", message_type: "text", from: "491701234567", to: "14157386102", text: "Looking at it now, the roof is pantile.", message_uuid: "m-1", timestamp: "2026-11-28T10:00:00Z", profile: { name: "Peter" } });
+
+    assert.equal((await post(text, {})).status, 401);                                             // not signed
+    assert.equal((await post(text, { authorization: jwt(text, "wrong") })).status, 401);
+    assert.equal((await post(text, { authorization: jwt(text + " ", "sig-secret") })).status, 401); // signed for another body
+    const ok = await post(text, { authorization: jwt(text, "sig-secret") });
+    assert.deepEqual([ok.status, ok.data.visit, ok.data.messages], [200, id, 1]);
+    assert.deepEqual((await post(text, { authorization: jwt(text, "sig-secret") })).data, { ignored: true });   // delivered twice
+
+    const data = await until(async () => { const d = (await t.call(`/api/visits/${id}`)).data; return d.result.tasks.tile.state === "filled" && d; });
+    assert.deepEqual([data.result.tasks.tile.valueLabel, data.result.tasks.tile.evidence[0].speaker, data.result.tasks.tile.evidence[0].message], ["Pantile", "Peter", true]);
+    await until(() => replies.length === 1);
+    assert.deepEqual(replies[0], ["491701234567", "Photos still needed: Roof surfaces."]);
+
+    // an image, proved by the shared secret in the address instead of a signature
+    const image = JSON.stringify({ channel: "whatsapp", message_type: "image", from: "491701234567", image: { url: "https://api.nexmo.com/v1/files/abc" }, message_uuid: "m-2" });
+    const viaKey = await t.call("/webhooks/inbound?key=url-secret", { method: "POST", body: image, headers: { "content-type": "application/json" } });
+    assert.deepEqual([viaKey.status, viaKey.data.photos], [200, 1]);
+    await until(() => replies.length === 2);
+    assert.equal(replies[1][1], "Thank you. Nothing is missing for this visit now.");
+
+    // a number that is not linked to a visit is ignored, and nothing is sent to it
+    const stranger = JSON.stringify({ channel: "whatsapp", message_type: "text", from: "4915100000000", text: "The roof is flat tile.", message_uuid: "m-3" });
+    assert.deepEqual((await post(stranger, { authorization: jwt(stranger, "sig-secret") })).data, { ignored: true });
+    assert.equal(replies.length, 2);
+    assert.equal((await t.call("/webhooks/status", { method: "POST", body: "{}", headers: { authorization: jwt("{}", "sig-secret") } })).status, 200);
+    assert.equal((await t.call("/webhooks/status", { method: "POST", body: "{}" })).status, 401);
+  } finally { await t.close(); }
+});
+
+test("sending: basic auth to the sandbox, one message after the other with a gap, media only from Vonage", async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => { calls.push({ url: String(url), at: Date.now(), init }); return new Response(JSON.stringify({ message_uuid: "u" + calls.length }), { status: 202, headers: { "content-type": "application/json" } }); };
+  const wa = createWhatsApp({ apiKey: "key", apiSecret: "secret", from: "+1 415 738 6102", fetchImpl, gapMs: 120 });
+  const out = await Promise.all([wa.send("+49 170 1234567", "one"), wa.send("491701234567", "two"), wa.send("491701234567", "three")]);
+  assert.deepEqual(out.map((o) => o.id), ["u1", "u2", "u3"]);
+  assert.deepEqual(calls.map((c) => JSON.parse(c.init.body).text), ["one", "two", "three"]);
+  assert.ok(calls[1].at - calls[0].at >= 110 && calls[2].at - calls[1].at >= 110, "at least the gap between two messages");
+  assert.equal(calls[0].url, "https://messages-sandbox.nexmo.com/v1/messages");
+  assert.equal(calls[0].init.headers.authorization, "Basic " + Buffer.from("key:secret").toString("base64"));
+  assert.deepEqual(JSON.parse(calls[0].init.body), { from: "14157386102", to: "491701234567", message_type: "text", text: "one", channel: "whatsapp" });
+  await assert.rejects(wa.fetchMedia("https://evil.example/steal", 1000), /only fetched from Vonage/);
+  await assert.rejects(wa.fetchMedia("http://api.nexmo.com/v1/files/x", 1000), /only fetched from Vonage/);
+  assert.deepEqual(await createWhatsApp({}).send("1", "x"), { sent: false, reason: "WhatsApp is not set up." });
+});
+
+test("signatures, shared secret and the reply text", () => {
+  const body = Buffer.from('{"a":1}');
+  assert.equal(signedByVonage(jwt(body, "s"), body, "s"), true);
+  assert.equal(signedByVonage(jwt(body, "s"), body, ""), false);
+  assert.equal(signedByVonage(jwt(body, "s", { iat: Math.floor(Date.now() / 1000) - 3600 }), body, "s"), false);   // an old token, replayed
+  assert.equal(signedByVonage("Bearer a.b", body, "s"), false);
+  assert.equal(sameSecret("abc", "abc"), true);
+  assert.equal(sameSecret("abd", "abc"), false);
+  assert.equal(sameSecret("", ""), false);
+  const blockers = [{ label: "Tile type", state: "missing" }, { label: "Ownership", state: "unclear" }, { label: "A?", state: "missing" }, { label: "B", state: "missing" }, { label: "Roof: Roof surfaces", kind: "photo" }];
+  assert.equal(missingReply({ verdict: { ready: false, blockers } }), "Still to answer: Tile type; Ownership; A and 1 more.\nPhotos still needed: Roof surfaces.");
+});

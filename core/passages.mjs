@@ -1,7 +1,9 @@
 // A transcript cut into overlapping passages. Each line keeps its timestamp, so a quote is always an
 // exact line of the source and is never written by a model.
 
-export const lineOf = (s) => `[${Math.round(s.timeSeconds)}s] ${s.speaker}: ${s.text}`;
+// a message can have several lines; for the model it is one line, so the [seconds] prefix stays unambiguous
+export const oneLine = (text) => String(text).replace(/\s*\n\s*/g, " ");
+export const lineOf = (s) => `[${Math.round(s.timeSeconds)}s] ${s.speaker}: ${oneLine(s.text)}`;
 export const transcriptText = (transcript) => transcript.segments.map(lineOf).join("\n");
 
 export function makePassages(segments, size = 14, overlap = 4) {

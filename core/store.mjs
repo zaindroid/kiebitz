@@ -72,6 +72,13 @@ export function createStore({ dir = join("data", "visits"), seedDir = null, now 
       const id = randomBytes(6).toString("hex");
       return save({ id, name: cut(name, 120) || "New visit", createdAt: new Date(now()).toISOString(), startedAt: now(), seeded: false, phone: phone ? cut(phone, 20).replace(/[^\d+]/g, "") : null, next: 1, sources: [] });
     },
+    /** The newest visit linked to this phone number, or null. */
+    byPhone(number) {
+      const digits = (n) => String(n ?? "").replace(/\D/g, "").replace(/^00/, "");
+      const wanted = digits(number);
+      if (wanted.length < 8) return null;
+      return [...visits.values()].filter((v) => v.phone && digits(v.phone) === wanted).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] || null;
+    },
     update(id, patch) { const visit = get(id); Object.assign(visit, patch); return save(visit); },
     /** One line or many. `lines` is [{speaker, text, timeSeconds?}]; lines without a time are stamped in order. */
     addLines(id, lines, { origin = "typed", kind = "line", extra = {} } = {}) {
