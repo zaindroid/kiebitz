@@ -12,28 +12,42 @@ import { makePassages, transcriptText } from "./passages.mjs";
 import { transcriptQuestions, NOT_STATED } from "./questions.mjs";
 import { pool } from "./decide.mjs";
 
-export const DEFAULTS = { passageMin: 0.7, globalMin: 0.6, lineMin: 0.5, passageSize: 14, overlap: 4, concurrency: 4, quotesPerAnswer: 1 };
+export const DEFAULTS = {
+  passageMin: 0.7,   // a passage counts as stating an option from this probability
+  changeMin: 0.85,   // a different option in another passage is only reported from this probability
+  lineMin: 0.8,      // a line is only shown as the quote from this score
+  passageSize: 14, overlap: 4, concurrency: 4, quotesPerAnswer: 1,
+};
 
 const ranked = (answer) => Object.entries(answer?.probabilities || {}).sort((a, b) => b[1] - a[1]).map(([id, p]) => ({ id, p }));
 
-/** Votes from single passages + the whole-conversation answer -> one finding. */
+/**
+ * Votes from single passages + the whole-conversation answer -> one finding.
+ * The whole-conversation pass has seen every correction, so when it names an option it decides, and the
+ * passages supply the evidence. When it names none (a fact mentioned once, in passing), the latest passage
+ * that states one decides. When the two passes name different options, the item is unclear.
+ */
 export function combine(votes, globalRanked, o) {
   const g = globalRanked[0] || { id: NOT_STATED, p: 0 };
-  const gSure = g.id !== NOT_STATED && g.p >= o.globalMin;
+  const gNames = g.id !== NOT_STATED;
   if (!votes.length) {
-    if (gSure) return { state: "filled", value: g.id, confidence: g.p, passages: [], weakEvidence: true };
-    if (g.id === NOT_STATED) return { state: "missing", confidence: g.p, passages: [] };
-    return { state: "unclear", confidence: g.p, candidates: globalRanked.filter((r) => r.id !== NOT_STATED).slice(0, 2), passages: [] };
+    if (gNames && g.p >= 0.6) return { state: "filled", value: g.id, confidence: g.p, passages: [], others: [] };
+    if (!gNames) return { state: "missing", confidence: g.p, passages: [], others: [] };
+    return { state: "unclear", confidence: g.p, candidates: globalRanked.filter((r) => r.id !== NOT_STATED).slice(0, 2), passages: [], others: [] };
   }
   const last = votes[votes.length - 1];
-  // the whole-conversation answer decides between passages that disagree; otherwise the latest passage wins
-  const value = gSure && votes.some((v) => v.value === g.id) ? g.id : last.value;
+  if (gNames && !votes.some((v) => v.value === g.id)) {
+    return { state: "unclear", confidence: g.p, candidates: [g, { id: last.value, p: last.p }], passages: [], others: [] };
+  }
+  const value = gNames ? g.id : last.value;
   const mine = votes.filter((v) => v.value === value);
-  const others = votes.filter((v) => v.value !== value);
-  const finding = { state: "filled", value, confidence: Math.max(...mine.map((v) => v.p)), passages: mine.map((v) => v.passage).reverse() };
-  if (others.length) finding.earlier = [...new Set(others.map((v) => v.value))].map((v) => ({ value: v, passages: others.filter((x) => x.value === v).map((x) => x.passage).reverse() }));
-  if (gSure && !votes.some((v) => v.value === g.id)) { finding.state = "unclear"; finding.candidates = [{ id: value, p: finding.confidence }, g]; }
-  return finding;
+  const strong = votes.filter((v) => v.value !== value && v.p >= o.changeMin);
+  const latestMine = Math.max(...mine.map((v) => v.passage));
+  const others = [...new Set(strong.map((v) => v.value))].map((v) => {
+    const ps = strong.filter((x) => x.value === v).map((x) => x.passage).reverse();
+    return { value: v, passages: ps, when: ps[0] > latestMine ? "later" : "earlier" };
+  });
+  return { state: "filled", value, confidence: Math.max(...mine.map((v) => v.p)), passages: mine.map((v) => v.passage).reverse(), others };
 }
 
 export async function runVisit({ template, transcript, decide, options = {} }) {
@@ -53,7 +67,7 @@ export async function runVisit({ template, transcript, decide, options = {} }) {
       const top = ranked(perPassage[i]?.[id])[0];
       if (top && top.id !== NOT_STATED && top.p >= o.passageMin) votes.push({ passage: i, value: top.id, p: top.p });
     });
-    findings[id] = combine(votes, ranked(global[id]), o);
+    findings[id] = { ...combine(votes, ranked(global[id]), o), votes };
   }
 
   // pass 3: find the line. One request per passage that supports at least one answer.
@@ -62,7 +76,7 @@ export async function runVisit({ template, transcript, decide, options = {} }) {
   for (const id of ids) {
     const f = findings[id];
     f.passages.slice(0, o.quotesPerAnswer).forEach((p) => want(p, id, f.value));
-    for (const e of f.earlier || []) e.passages.slice(0, 1).forEach((p) => want(p, id, e.value));
+    for (const e of f.others) e.passages.slice(0, 1).forEach((p) => want(p, id, e.value));
   }
   const labelOf = (id, value) => meta[id].options[value] ?? value;
   const quoteJobs = [...wanted].map(([pi, list]) => async () => {
@@ -85,18 +99,22 @@ export async function runVisit({ template, transcript, decide, options = {} }) {
   });
   const quotes = (await pool(quoteJobs, o.concurrency)).flat();
 
-  // results per task
+  // results per task. A quote is only kept when its line scores high enough, and another option is only
+  // reported when a specific line states it.
   const tasks = {};
   for (const id of ids) {
     const f = findings[id], m = meta[id];
-    const mine = quotes.filter((q) => q.id === id);
+    const sure = quotes.filter((q) => q.id === id && q.quote.sure);
+    const evidence = sure.filter((q) => q.value === f.value).map((q) => q.quote);
+    const other = f.others.map((e) => ({ value: e.value, valueLabel: labelOf(id, e.value), when: e.when, evidence: sure.filter((q) => q.value === e.value).map((q) => q.quote) })).filter((e) => e.evidence.length);
     tasks[id] = {
       id, itemId: m.itemId, kind: m.kind, label: m.label, segmentKey: m.segmentKey, state: f.state,
-      value: f.value ?? null, valueLabel: f.value ? labelOf(id, f.value) : null, confidence: +f.confidence.toFixed(2),
-      evidence: mine.filter((q) => q.value === f.value).map((q) => q.quote),
-      ...(f.weakEvidence ? { weakEvidence: true } : {}),
+      value: f.value ?? null, valueLabel: f.value ? labelOf(id, f.value) : null, confidence: +f.confidence.toFixed(2), evidence,
+      ...(f.state === "filled" && !evidence.length ? { weakEvidence: true } : {}),
       ...(f.candidates ? { candidates: f.candidates.map((c) => ({ value: c.id, valueLabel: labelOf(id, c.id), p: +c.p.toFixed(2) })) } : {}),
-      ...(f.earlier ? { earlier: f.earlier.map((e) => ({ value: e.value, valueLabel: labelOf(id, e.value), evidence: mine.filter((q) => q.value === e.value).map((q) => q.quote) })) } : {}),
+      ...(other.length ? { other } : {}),
+      votes: f.votes.map((v) => ({ at: Math.round(passages[v.passage].lines[0].timeSeconds), valueLabel: labelOf(id, v.value), p: +v.p.toFixed(2) })),
+      whole: ranked(global[id]).slice(0, 2).map((r) => ({ valueLabel: r.id === NOT_STATED ? "(not stated)" : labelOf(id, r.id), p: +r.p.toFixed(2) })),
     };
   }
 
@@ -121,12 +139,12 @@ export async function runVisit({ template, transcript, decide, options = {} }) {
         if (t.required) { seg.ready = false; seg.open.push(t.label); }
         continue;
       }
-      if (result.earlier) toConfirm.push({ id: t.id, label: t.label, now: result.valueLabel, earlier: result.earlier.map((e) => e.valueLabel) });
+      if (result.other) toConfirm.push({ id: t.id, label: t.label, now: result.valueLabel, other: result.other.map((e) => ({ valueLabel: e.valueLabel, when: e.when })) });
       if (result.state !== "filled" && t.required) { seg.ready = false; seg.open.push(t.label); blockers.push({ id: t.id, label: t.label, state: result.state, candidates: result.candidates || null }); }
     }
   }
   return {
-    meetingName: transcript.meetingName || null, tasks, segments,
+    meetingName: transcript.meetingName || null, tasks, segments, hiddenItems: [...hiddenItems],
     verdict: { ready: blockers.length === 0, blockers, toConfirm, pending },
     counts: { questions: ids.length, passages: passages.length, quoteRequests: quoteJobs.length },
   };

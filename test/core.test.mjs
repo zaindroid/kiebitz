@@ -6,6 +6,7 @@ import { flatten, visibility, tasksOf } from "../core/checklist.mjs";
 import { makePassages } from "../core/passages.mjs";
 import { transcriptQuestions, photoQuestions, riskQuestions, NOT_STATED } from "../core/questions.mjs";
 import { combine, runVisit, DEFAULTS } from "../core/visit.mjs";
+import { fakeDecide } from "./fake.mjs";
 
 const template = { type: "h360Offer", blocks: [{ name: "House", textColor: "#000", backgroundColor: "#fff", segments: [
   { name: "Roof", textColor: "#000", backgroundColor: "#fff", items: [
@@ -27,27 +28,6 @@ const template = { type: "h360Offer", blocks: [{ name: "House", textColor: "#000
 const say = ["A: Hello.", "B: Come in.", "A: What tiles are on the roof?", "B: I think flat tile.", "A: Fine.", "B: Coffee?", "A: Please.", "B: Here.",
   "B: There is a storage tank in the cellar.", "A: Good.", "B: Mind the step.", "A: Thanks.", "A: Looking at it now, the roof is pantile.", "B: Oh.", "A: And it is an ordinary building?", "B: Yes."];
 const transcript = { meetingName: "Test visit", segments: say.map((line, i) => ({ timeSeconds: i * 10, speaker: line[0] === "A" ? "Speaker 1" : "Speaker 2", text: line.slice(3) })) };
-
-// Picks the option whose label appears last in the text; line questions check that one line.
-async function fakeDecide(input, questions) {
-  const text = input.map((b) => b.text || "").join("\n"), body = text.slice(text.indexOf("\n\n") + 2), lower = body.toLowerCase();
-  const answers = {};
-  for (const [id, q] of Object.entries(questions)) {
-    if (q.type === "choice") {
-      let pick = NOT_STATED;
-      if ("yes" in q.criteria) { if (lower.includes(q.instructions.match(/"([^"]+)"/)[1].toLowerCase())) pick = "yes"; }
-      else { let at = -1; for (const [k, label] of Object.entries(q.criteria)) { if (k === NOT_STATED) continue; const i = lower.lastIndexOf(label.toLowerCase()); if (i > at) { at = i; pick = k; } } }
-      const keys = Object.keys(q.criteria), probabilities = Object.fromEntries(keys.map((k) => [k, k === pick ? 0.9 : 0.1 / (keys.length - 1)]));
-      answers[id] = { type: "choice", choice: pick, probabilities, confidence: 0.9 };
-    } else {
-      const t = q.instructions.match(/\[(\d+)s\]/)[1], label = q.instructions.match(/Question: (.+?)\. Answer:/)[1], answer = q.instructions.match(/Answer: (.+)\.$/)[1];
-      const needle = (/^(yes|no)$/i.test(answer) ? label.split(": ").pop() : answer).toLowerCase();
-      const line = body.split("\n").find((l) => l.startsWith(`[${t}s]`)) || "";
-      answers[id] = { type: "noul", noul: line.toLowerCase().includes(needle) ? 0.95 : 0.05, confidence: 0.95 };
-    }
-  }
-  return answers;
-}
 
 test("passages overlap and cover every line", () => {
   const p = makePassages(transcript.segments, 4, 1);
@@ -75,7 +55,16 @@ test("combine: nothing said is missing, a split with no passage behind it is unc
   const split = combine([], [{ id: "semi", p: 0.58 }, { id: "single", p: 0.27 }], DEFAULTS);
   assert.equal(split.state, "unclear");
   assert.deepEqual(split.candidates.map((c) => c.id), ["semi", "single"]);
-  assert.equal(combine([], [{ id: "yes", p: 0.9 }], DEFAULTS).weakEvidence, true);
+  assert.equal(combine([], [{ id: "yes", p: 0.9 }], DEFAULTS).state, "filled");
+  // the two passes name different options: unclear, never a silent pick
+  const clash = combine([{ passage: 3, value: "single", p: 0.84 }], [{ id: "semi", p: 0.58 }, { id: "single", p: 0.27 }], DEFAULTS);
+  assert.equal(clash.state, "unclear");
+  // the whole conversation decides between passages; the other statement is kept and marked as later
+  const both = combine([{ passage: 2, value: "yes", p: 0.8 }, { passage: 9, value: "no", p: 0.9 }], [{ id: "yes", p: 0.55 }], DEFAULTS);
+  assert.equal(both.value, "yes");
+  assert.deepEqual(both.others.map((x) => [x.value, x.when]), [["no", "later"]]);
+  // a weak vote for another option is noise, not a change
+  assert.equal(combine([{ passage: 2, value: "yes", p: 0.75 }, { passage: 9, value: "no", p: 0.95 }], [{ id: "no", p: 0.9 }], DEFAULTS).others.length, 0);
 });
 
 test("a visit: later statement wins, quotes are exact lines, hidden items do not block", async () => {
@@ -85,8 +74,9 @@ test("a visit: later statement wins, quotes are exact lines, hidden items do not
   assert.equal(tile.valueLabel, "Pantile");
   assert.equal(tile.evidence[0].text, "Looking at it now, the roof is pantile.");
   assert.equal(tile.evidence[0].timeSeconds, 120);
-  assert.equal(tile.earlier[0].valueLabel, "Flat tile");
-  assert.equal(tile.earlier[0].evidence[0].text, "I think flat tile.");
+  assert.equal(tile.other[0].valueLabel, "Flat tile");
+  assert.equal(tile.other[0].when, "earlier");
+  assert.equal(tile.other[0].evidence[0].text, "I think flat tile.");
   assert.ok(transcript.segments.some((s) => s.text === tile.evidence[0].text), "the quote is a line of the source");
   assert.equal(r.tasks.heritage.valueLabel, "Ordinary building");
   assert.equal(r.tasks.tank.value, "yes");
