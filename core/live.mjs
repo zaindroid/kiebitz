@@ -68,7 +68,7 @@ export function runPrefix({ template, transcript, decide, upTo, options, text = 
 export async function runLive({ template, transcript, decide, generate = null, options = {}, concurrency = 3 }) {
   const o = { ...DEFAULTS, ...options }, points = [0, ...checkpoints(transcript.segments.length, o.passageSize, o.overlap)];
   // Free-text values are read once from the whole recording; each step shows those whose line has been heard.
-  const read = generate && transcript.segments.length ? await readValues({ items: flatten(template), transcript, generate, decide, options: { lineMin: o.lineMin, passageSize: o.passageSize, overlap: o.overlap, concurrency: o.concurrency } }) : null;
+  const read = generate && transcript.segments.length ? await readValues({ items: flatten(template), transcript, generate, decide, options: { lineMin: o.valueMin, passageSize: o.passageSize, overlap: o.overlap, concurrency: o.concurrency } }) : null;
   const heard = (upTo) => (read ? valuesSoFar(read, upTo ? transcript.segments[upTo - 1].timeSeconds : -1) : null);
   const results = await pool(points.map((upTo) => () => runPrefix({ template, transcript, decide, upTo, options, text: heard(upTo) })), concurrency);
   const answers = {};

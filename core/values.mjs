@@ -1,7 +1,7 @@
 // Free-text items (meter number, roof pitch, passage sizes, distances, notes).
 //
 //   1. One request per visit asks a Gemini model for each field's value and the line that states it.
-//   2. Code checks every answer: the line must exist, and the decision model must confirm (0.8 or more)
+//   2. Code checks every answer: the line must exist, and the decision model must confirm (0.6 or more)
 //      that this very line states this value. Anything that fails is dropped.
 //
 // So a value only ever reaches the checklist together with an exact transcript line. A later value
@@ -63,7 +63,7 @@ export function lineAt(segments, seconds) {
 }
 
 export async function readValues({ items, transcript, generate, decide, options = {} }) {
-  const o = { lineMin: 0.8, passageSize: 14, overlap: 4, concurrency: 4, ...options };
+  const o = { lineMin: 0.6, passageSize: 14, overlap: 4, concurrency: 4, ...options };
   const fields = textFields(items), segments = transcript.segments;
   const empty = { tasks: {}, facts: {}, dropped: [], counts: { fields: fields.length, claims: 0, kept: 0, checkRequests: 0 } };
   if (!fields.length) return empty;
@@ -80,7 +80,7 @@ export async function readValues({ items, transcript, generate, decide, options 
     if (!row || typeof row !== "object") continue;
     const add = (role, pair) => {
       const value = clean(pair?.value).slice(0, 400), line = lineAt(segments, pair?.lineSeconds);
-      if (value && line >= 0) claims.push({ field, role, value, line });
+      if (value && !/^(none|null|n\/a|unknown|not stated|-+)$/i.test(value) && line >= 0) claims.push({ field, role, value, line });
     };
     add("value", row);
     for (const pair of Array.isArray(row.more) ? row.more.slice(0, 6) : []) add("more", pair);
