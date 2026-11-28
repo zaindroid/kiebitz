@@ -459,5 +459,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const host = env.HOST || "127.0.0.1";
   server.requestTimeout = 120000; server.headersTimeout = 20000;
   server.listen(port, host, () => console.log(`Kiebitz is on http://${host === "127.0.0.1" ? "localhost" : host}:${port}`));
+  // A failed background job (a model call after an upload, a log write) must never take the server down.
+  process.on("unhandledRejection", (error) => console.error("Background job failed:", error?.message || error));
+  process.on("uncaughtException", (error) => console.error("Unexpected error:", error?.stack || error));
+  server.on("clientError", (error, socket) => { if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n"); });
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { runlog.flush().finally(() => process.exit(0)); server.close(); server.closeAllConnections?.(); });
 }
