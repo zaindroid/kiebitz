@@ -45,3 +45,15 @@ export function openThings(template, result) {
 
 /** The line that is added to the conversation when the installer picks or types an answer. */
 export const answerLine = (thing, answer) => `${thing.label.replace(/[?:.\s]+$/, "")}: ${answer}${/[.!?]$/.test(answer) ? "" : "."}`;
+
+/** The verdict as a few spoken sentences. Plain code, so it can also be said by the browser's own voice. */
+export function verdictSpeech(result, max = 1400) {
+  const v = result.verdict, said = v.blockers.filter((b) => b.kind !== "photo"), shots = v.blockers.filter((b) => b.kind === "photo");
+  const list = (items, max) => items.slice(0, max).map((b) => b.label.split(": ").pop().replace(/[?.]+$/, "")).join(", ") + (items.length > max ? `, and ${items.length - max} more` : "");
+  const out = [v.ready ? "Nothing would bring you back." : `${v.blockers.length} ${v.blockers.length === 1 ? "thing" : "things"} would bring you back.`];
+  if (said.length) out.push(`Still to ask: ${list(said, 5)}.`);
+  if (shots.length) out.push(`Photos still needed: ${list(shots, 5)}.`);
+  for (const c of (v.conflicts || []).slice(0, 2)) out.push(`${c.label.replace(/\s*\(.*\)$/, "")}: you said ${c.said}, the photo shows ${c.shown}.`);
+  if (v.toConfirm?.length) out.push(`Please confirm: ${list(v.toConfirm, 3)}.`);
+  return out.join(" ").slice(0, max);
+}

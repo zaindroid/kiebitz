@@ -34,7 +34,7 @@ export function tempDirs() {
 /** The app on 127.0.0.1 with stand-in models. `more` is passed to createApp. */
 export async function startApp(more = {}) {
   const dirs = tempDirs();
-  const app = createApp({ decide: fakeDecide, generate: fakeGenerate, dataDir: dirs.dataDir, visitsDir: dirs.visitsDir, ...more });
+  const app = createApp({ decide: fakeDecide, generate: fakeGenerate, dataDir: dirs.dataDir, visitsDir: dirs.visitsDir, samplesDir: dirs.root + "/samples", ...more });
   const server = createServer(app);
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${server.address().port}`;

@@ -8,6 +8,8 @@ import { createDecider } from "./core/decide.mjs";
 import { createGenerator } from "./core/generate.mjs";
 import { runLive } from "./core/live.mjs";
 import { createStore, transcriptOf, parseLines } from "./core/store.mjs";
+import { createListener } from "./core/listen.mjs";
+import { createSpeaker } from "./core/speak.mjs";
 import { createEngine } from "./core/engine.mjs";
 import { checkUpload, LIMITS } from "./core/uploads.mjs";
 import { flatten } from "./core/checklist.mjs";
@@ -46,7 +48,7 @@ const readJson = async (req, limit = 256 * 1024) => {
   throw fail(400, "The request is not valid JSON.");
 };
 
-export function createApp({ decide, generate = null, dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
+export function createApp({ decide, generate = null, listen = null, speak = null, samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
   const template = JSON.parse(readFileSync(join(dataDir, templateFile), "utf8"));
   const store = createStore({ dir: visitsDir, seedDir: dataDir });
   const items = flatten(template), partIds = new Set(items.filter((i) => i.type === "Image").flatMap((i) => i.parts.map((p) => p.id)));
@@ -141,6 +143,31 @@ export function createApp({ decide, generate = null, dataDir = join(ROOT, "data"
       const beat = setInterval(() => res.write(": still here\n\n"), 25000);
       req.on("close", () => { off(); clearInterval(beat); });
     }],
+    // voice: audio in, text with times out; text in, audio out
+    ["POST", /^\/api\/listen$/, async (req, res) => {
+      if (!listen) throw fail(503, "Voice is not set up on this server.");
+      const body = await readBody(req, LIMITS.audio);
+      const heard = await listen(body, checkUpload(body, "audio").mime);
+      send(res, 200, heard);
+    }],
+    ["POST", /^\/api\/speak$/, async (req, res) => {
+      if (!speak) throw fail(503, "Voice is not set up on this server.");
+      const json = await readJson(req, 16 * 1024);
+      const { audio, mime } = await speak(String(json.text ?? ""));
+      res.writeHead(200, { ...SECURITY, "content-type": mime, "cache-control": "no-store" });
+      res.end(audio);
+    }],
+    // the recorded sample conversation, for showing voice without a microphone
+    ["GET", /^\/api\/samples$/, async (req, res) => {
+      const file = join(samplesDir, "conversation", "conversation.json");
+      send(res, 200, existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { lines: [] });
+    }],
+    ["GET", /^\/api\/samples\/(\d\d-[a-z]+\.ogg)$/, async (req, res, [name]) => {
+      const file = join(samplesDir, "conversation", name);
+      if (!existsSync(file)) throw fail(404, "Not found.");
+      res.writeHead(200, { ...SECURITY, "content-type": "audio/ogg", "cache-control": "private, max-age=3600" });
+      res.end(readFileSync(file));
+    }],
     // the same visit, step by step as the conversation goes on
     ["GET", /^\/api\/live$/, async (req, res, _, url) => {
       const id = url.searchParams.get("id") || "";
@@ -184,6 +211,7 @@ export function createApp({ decide, generate = null, dataDir = join(ROOT, "data"
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { decide } = createDecider({ apiKey: process.env.GEMINI_API_KEY });
   const { generate } = createGenerator({ apiKey: process.env.GEMINI_API_KEY });
+  const voice = process.env.GRADIUM_API_KEY ? { listen: createListener({ apiKey: process.env.GRADIUM_API_KEY }).listen, speak: createSpeaker({ apiKey: process.env.GRADIUM_API_KEY }).speak } : {};
   const port = Number(process.env.PORT) || 8787;
-  createServer(createApp({ decide, generate })).listen(port, "127.0.0.1", () => console.log(`Kiebitz is on http://localhost:${port}`));
+  createServer(createApp({ decide, generate, ...voice })).listen(port, "127.0.0.1", () => console.log(`Kiebitz is on http://localhost:${port}`));
 }

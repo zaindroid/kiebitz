@@ -1,0 +1,35 @@
+{
+ "name": "Sample conversation",
+ "lines": [
+  {
+   "file": "01-installer.ogg",
+   "speaker": "Installer",
+   "text": "Good morning. Before we look at the heating, two quick questions. Is the house a listed building?"
+  },
+  {
+   "file": "02-customer.ogg",
+   "speaker": "Customer",
+   "text": "No, it is not listed. There is no heritage protection on it."
+  },
+  {
+   "file": "03-installer.ogg",
+   "speaker": "Installer",
+   "text": "Good. And the roof, what kind of tiles are on it?"
+  },
+  {
+   "file": "04-customer.ogg",
+   "speaker": "Customer",
+   "text": "Flat tiles. The roofer said the pitch is thirty five degrees."
+  },
+  {
+   "file": "05-installer.ogg",
+   "speaker": "Installer",
+   "text": "Thanks. Can scaffolding be put up at the front and at the back?"
+  },
+  {
+   "file": "06-customer.ogg",
+   "speaker": "Customer",
+   "text": "Yes, scaffolding is no problem on both sides."
+  }
+ ]
+}

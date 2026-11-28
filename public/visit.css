@@ -42,3 +42,6 @@ label.btn.act:focus-within{outline:2px solid var(--pick);outline-offset:2px}
 .calm{color:var(--ok);font-weight:600;padding:20px 0}
 .foot{padding:0 14px 32px}
 .foot a{color:var(--ink);font-size:14px;display:inline-flex;min-height:44px;align-items:center}
+.tools .note{flex-basis:100%;min-height:1.2em}
+.talk{flex:1;touch-action:none;user-select:none;-webkit-user-select:none}
+.talk[data-on="1"]{background:var(--miss);border-color:var(--miss)}

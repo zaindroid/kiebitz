@@ -1,6 +1,7 @@
 // The installer's view, for a phone: the verdict on top, then only what is still open, each with one action.
 import { $, el, api, plural } from "./dom.js";
-import { openThings, answerLine } from "./open.js";
+import { openThings, answerLine, verdictSpeech } from "./open.js";
+import { record, play, stopPlaying } from "./audio.js";
 
 let data = null, events = null;
 const local = new Map(); // thing id -> what happened to it on this screen: {note, preview, busy, done}
@@ -48,6 +49,67 @@ function settle() {
       if (photo) mark(id, { busy: false, done: photo.usable, rejected: !photo.usable, note: photo.usable ? "Good. The photo is in." : photo.reason });
     } else if (task && state.busy && task.state === "filled") mark(id, { busy: false, done: true, note: `Noted: ${task.valueLabel}` });
   }
+}
+
+// ---- voice ----
+const toolNote = (text) => { $("tool-note").textContent = text || ""; };
+async function addSpoken(text, speaker = "Installer") {
+  await api(`/api/visits/${encodeURIComponent(data.id)}/text`, { method: "POST", json: { text, speaker, origin: "spoken" } });
+}
+function talkButton() {
+  let recording = null;
+  const button = el("button", { class: "btn act talk", type: "button", text: "Hold to talk" });
+  const start = async (event) => {
+    event.preventDefault();
+    if (recording || !data) return;
+    try { recording = record(); await recording; button.dataset.on = "1"; button.textContent = "Listening… let go when done"; toolNote(""); }
+    catch { recording = null; toolNote("The microphone could not be used. Type it instead."); }
+  };
+  const stop = async () => {
+    if (!recording) return;
+    const active = recording; recording = null;
+    button.dataset.on = ""; button.textContent = "Hold to talk";
+    try {
+      toolNote("Writing down what you said…");
+      const wav = await (await active).stop();
+      const heard = await api("/api/listen", { method: "POST", body: wav, type: "audio/wav" });
+      if (!heard.text) { toolNote("Nothing was heard. Try again."); return; }
+      toolNote(`Heard: ${heard.text}`);
+      await addSpoken(heard.text);
+    } catch (error) { toolNote(error.message); }
+  };
+  button.addEventListener("pointerdown", start);
+  for (const type of ["pointerup", "pointercancel", "pointerleave"]) button.addEventListener(type, stop);
+  button.addEventListener("keydown", (event) => { if ((event.key === " " || event.key === "Enter") && !event.repeat) start(event); });
+  button.addEventListener("keyup", (event) => { if (event.key === " " || event.key === "Enter") stop(); });
+  button.addEventListener("contextmenu", (event) => event.preventDefault());
+  return button;
+}
+async function sayWhatIsMissing() {
+  if (!data) return;
+  try { toolNote("…"); stopPlaying(); const res = await fetch("/api/speak", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: verdictSpeech(data.result) }) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "The verdict could not be spoken.");
+    toolNote(verdictSpeech(data.result)); await play(await res.blob()); }
+  catch (error) { toolNote(error.message); }
+}
+async function playSample(lines) {
+  try {
+    for (const [i, line] of lines.entries()) {
+      toolNote(`Sample ${i + 1} of ${lines.length}: ${line.speaker} is speaking…`);
+      const sound = await (await fetch(`/api/samples/${encodeURIComponent(line.file)}`)).blob();
+      const [heard] = await Promise.all([api("/api/listen", { method: "POST", body: sound, type: "audio/ogg" }), play(sound)]);
+      if (heard.text) await addSpoken(heard.text, line.speaker);
+    }
+    toolNote("The sample conversation is in.");
+  } catch (error) { toolNote(error.message); }
+}
+async function drawTools() {
+  const tools = $("tools"), sample = await api("/api/samples").catch(() => ({ lines: [] }));
+  tools.replaceChildren(
+    navigator.mediaDevices?.getUserMedia && window.MediaRecorder ? talkButton() : null,
+    el("button", { class: "btn ghost act", type: "button", onclick: sayWhatIsMissing, text: "What is missing" }),
+    sample.lines?.length ? el("button", { class: "btn ghost act", type: "button", onclick: () => playSample(sample.lines), text: "Play sample" }) : null,
+    el("div", { class: "note", id: "tool-note", "aria-live": "polite" }));
 }
 
 // ---- cards ----
@@ -155,6 +217,7 @@ async function open(id) {
     select.value = visit.id;
     open(visit.id);
   });
+  drawTools();
   const wanted = new URLSearchParams(location.search).get("visit");
   if (visits.length) { select.value = visits.some((v) => v.id === wanted) ? wanted : visits.at(-1).id; open(select.value); }
 })();
