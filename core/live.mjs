@@ -26,6 +26,27 @@ export function changes(before, after) {
   return out;
 }
 
+/**
+ * A conversation only grows, so an answer that was heard cannot become "not mentioned" later. When a later
+ * step loses an answer (the model is less sure on the longer text), the heard answer stays. It still changes
+ * when a different answer is heard, and it still turns unclear when the conversation contradicts itself.
+ */
+export function keepHeard(before, after) {
+  const kept = new Set();
+  for (const [id, old] of Object.entries(before.tasks)) {
+    const now = after.tasks[id];
+    if (!now || old.state !== "filled" || now.state !== "missing") continue;
+    after.tasks[id] = { ...old, hidden: now.hidden };
+    kept.add(id);
+  }
+  if (!kept.size) return after;
+  const labels = new Set([...kept].map((id) => after.tasks[id].label));
+  after.verdict.blockers = after.verdict.blockers.filter((b) => !kept.has(b.id));
+  after.verdict.ready = after.verdict.blockers.length === 0;
+  for (const seg of after.segments) { seg.open = seg.open.filter((label) => !labels.has(label)); if (!seg.open.length) seg.ready = true; }
+  return after;
+}
+
 /** The result after the conversation so far (the first `upTo` lines). */
 export function runPrefix({ template, transcript, decide, upTo, options, text = null }) {
   const noModel = async () => ({});
@@ -39,6 +60,7 @@ export async function runLive({ template, transcript, decide, generate = null, o
   const read = generate && transcript.segments.length ? await readValues({ items: flatten(template), transcript, generate, decide, options: { lineMin: o.lineMin, passageSize: o.passageSize, overlap: o.overlap, concurrency: o.concurrency } }) : null;
   const heard = (upTo) => (read ? valuesSoFar(read, upTo ? transcript.segments[upTo - 1].timeSeconds : -1) : null);
   const results = await pool(points.map((upTo) => () => runPrefix({ template, transcript, decide, upTo, options, text: heard(upTo) })), concurrency);
+  for (let i = 1; i < results.length; i++) keepHeard(results[i - 1], results[i]);
   return points.map((upTo, i) => ({
     upTo, timeSeconds: upTo ? transcript.segments[upTo - 1].timeSeconds : 0,
     result: slim(results[i]), changed: i ? changes(results[i - 1], results[i]) : [],

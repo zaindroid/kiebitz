@@ -114,3 +114,15 @@ test("live: the checklist follows the conversation and never looks ahead", async
   assert.deepEqual(steps[2].changed.map((c) => [c.id, c.to, c.valueLabel]), [["tile", "filled", "Pantile"]]);
   assert.equal(steps[2].result.tasks.tile.votes, undefined);
 });
+
+test("live: an answer that was heard does not go back to missing", async () => {
+  const { keepHeard } = await import("../core/live.mjs");
+  const heard = { tasks: { a: { id: "a", label: "A", state: "filled", value: "x" }, b: { id: "b", label: "B", state: "filled", value: "y" } } };
+  const later = { tasks: { a: { id: "a", label: "A", state: "missing", value: null }, b: { id: "b", label: "B", state: "unclear", value: null } },
+    verdict: { ready: false, blockers: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }, segments: [{ open: ["A", "B"], ready: false }] };
+  keepHeard(heard, later);
+  assert.equal(later.tasks.a.state, "filled");
+  assert.equal(later.tasks.b.state, "unclear");
+  assert.deepEqual(later.verdict.blockers.map((b) => b.id), ["b"]);
+  assert.deepEqual(later.segments[0].open, ["B"]);
+});
