@@ -77,7 +77,10 @@ const readJson = async (req, limit = 256 * 1024) => {
   throw fail(400, "The request is not valid JSON.");
 };
 
-export function createApp({ decide, generate = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", verifier = null, publicBase = "", vectorise = null, runlog = null, answersDir = join(ROOT, "data", "answers"), perMinute = LIMITS_PER_MINUTE, trustProxy = false, samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
+// What stays reachable without the access key: the homeowner page with its files, and the webhooks.
+const OPEN_PATHS = /^\/(webhooks\/|h\/[A-Za-z0-9_-]{1,64}$|api\/h\/|api\/health$|(home\.js|dom\.js|styles\.css|visit\.css)$)/;
+
+export function createApp({ decide, generate = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", verifier = null, publicBase = "", vectorise = null, runlog = null, answersDir = join(ROOT, "data", "answers"), perMinute = LIMITS_PER_MINUTE, trustProxy = false, samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" , accessKey = ""}) {
   const template = JSON.parse(readFileSync(join(dataDir, templateFile), "utf8"));
   const store = createStore({ dir: visitsDir, seedDir: dataDir });
   const items = flatten(template), partIds = new Set(items.filter((i) => i.type === "Image").flatMap((i) => i.parts.map((p) => p.id)));
@@ -392,6 +395,19 @@ export function createApp({ decide, generate = null, listen = null, speak = null
   async function app(req, res) {
     try {
       const url = new URL(req.url, "http://localhost");
+      // With APP_KEY set, only the homeowner link and the webhooks are open. Everything else needs the key:
+      // open any page once with ?key=…, after that a cookie carries it.
+      if (accessKey && !OPEN_PATHS.test(url.pathname)) {
+        const given = url.searchParams.get("key");
+        if (given && sameSecret(given, accessKey) && req.method === "GET") {
+          url.searchParams.delete("key");
+          res.writeHead(302, { ...SECURITY, location: url.pathname + url.search, "set-cookie": `kiebitz_key=${encodeURIComponent(accessKey)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=172800`, "cache-control": "no-store" });
+          return res.end();
+        }
+        const cookie = /(?:^|;\s*)kiebitz_key=([^;]+)/.exec(req.headers.cookie || "");
+        let held = ""; try { held = cookie ? decodeURIComponent(cookie[1]) : ""; } catch { held = ""; }
+        if (!held || !sameSecret(held, accessKey)) { req.resume(); return send(res, 401, "Open this app with your access link.", "text/plain; charset=utf-8"); }
+      }
       if (req.method === "POST") {
         const group = url.pathname.startsWith("/webhooks/") ? "webhook" : /^\/api\/h\/[^/]+\/(code|verify)$/.test(url.pathname) ? "code" : "post";
         const wait = limiter(ipOf(req), group, { ...LIMITS_PER_MINUTE, ...perMinute }[group]);
@@ -438,7 +454,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const whatsapp = createWhatsApp({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_WHATSAPP_NUMBER });
   const server = createServer(createApp({ decide, generate, ...voice, whatsapp, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "",
     verifier: createVerifier({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET }), publicBase: env.PUBLIC_BASE_URL || "",
-    vectorise: env.F13_BASE_URL && env.F13_API_KEY ? nodeVectoriser(env, { onCall }).vectorise : null, runlog, trustProxy: env.TRUST_PROXY === "1" }));
+    vectorise: env.F13_BASE_URL && env.F13_API_KEY ? nodeVectoriser(env, { onCall }).vectorise : null, runlog, trustProxy: env.TRUST_PROXY === "1", accessKey: env.APP_KEY || "" }));
   // only this machine can reach it unless HOST says otherwise (the Docker image sets HOST=0.0.0.0)
   const host = env.HOST || "127.0.0.1";
   server.requestTimeout = 120000; server.headersTimeout = 20000;

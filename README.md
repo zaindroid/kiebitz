@@ -47,6 +47,7 @@ Every key is optional: a part whose key is missing says so, and the rest works.
 | `VONAGE_SIGNATURE_SECRET` or `WEBHOOK_SECRET` | proving that a webhook comes from Vonage |
 | `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | the run log; without them it goes to `out/log.jsonl` |
 | `PORT`, `HOST`, `PUBLIC_BASE_URL`, `TRUST_PROXY` | where the app listens and how its links are written |
+| `APP_KEY` | when set, every page and route except the homeowner link and the webhooks needs this key: open the app once with `?key=<value>` |
 
 ## The pages
 
