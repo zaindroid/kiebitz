@@ -1,0 +1,401 @@
+{
+ "visit": "transcript-1",
+ "meetingName": "First appointment - heat pump and PV",
+ "items": {
+  "6c27d96c-a094-4a04-a792-66b929c22029": {
+   "label": "Desired system size in kWp",
+   "type": "radio",
+   "expected": "10-15 kWp",
+   "timeSeconds": 1290.78,
+   "also": [
+    1304.34
+   ]
+  },
+  "b5e75f13-f2fc-4213-8877-e749616d3f8e": {
+   "label": "Does the customer want smart energy management?",
+   "type": "radio",
+   "expected": "Yes",
+   "timeSeconds": 1365.65,
+   "also": [
+    1356.52
+   ]
+  },
+  "9e6950c6-70b7-4121-acb7-f4a348826585": {
+   "label": "When should the project be carried out?",
+   "type": "radio",
+   "expected": "In 4-6 months",
+   "timeSeconds": 1610.32,
+   "earlier": [
+    {
+     "value": "As soon as possible",
+     "timeSeconds": 55.05
+    }
+   ]
+  },
+  "b9ff8b42-c19f-4c29-977e-0a5eaaf41984": {
+   "label": "Competing offer received?",
+   "type": "radio",
+   "expected": null,
+   "timeSeconds": null,
+   "note": "He says he will get more offers; none is said to have been received."
+  },
+  "3a610b58-00e9-4a9f-8250-dfde30075803": {
+   "label": "Other customer wishes",
+   "type": "text",
+   "expected": "Backup power is important; keep the gas cooker; no dynamic tariff; no wallbox.",
+   "timeSeconds": 1352.98,
+   "also": [
+    609.56,
+    190.67,
+    211.38,
+    1342.26,
+    1343.65,
+    1378.16,
+    1304.34
+   ]
+  },
+  "e38f2040-5ad2-462f-8bc6-6a44b1dc9762": {
+   "label": "Is the building listed (heritage protection)?",
+   "type": "radio",
+   "expected": null,
+   "timeSeconds": null
+  },
+  "f2e029d6-2700-460b-b79b-1c1789c52e39": {
+   "label": "Ownership",
+   "type": "radio",
+   "expected": "Owner and primary residence",
+   "timeSeconds": 716.14,
+   "also": [
+    378.29,
+    727.98
+   ]
+  },
+  "bd6aa2b7-d067-4bd8-8f8b-f002d9411e13": {
+   "label": "Can scaffolding be put up?",
+   "type": "radio",
+   "expected": "Yes",
+   "timeSeconds": 992.85,
+   "also": [
+    984.5,
+    1007.77
+   ]
+  },
+  "c492d8da-7a50-4054-b0ee-6a3420847abf": {
+   "label": "More information about the building",
+   "type": "text",
+   "expected": "Built 1958/59, 250 m2 plus basement, three floors; walls not insulated, roof and basement ceiling insulated; formerly three flats.",
+   "timeSeconds": 302.52,
+   "also": [
+    304.5,
+    306.49,
+    316.7,
+    371.68,
+    374.93,
+    378.29,
+    390.24,
+    397.69,
+    711.15,
+    716.14,
+    299.3
+   ]
+  },
+  "faf31360-166e-49e0-b2e1-0448c2138fc5": {
+   "label": "Roof pitch",
+   "type": "text",
+   "expected": "28 degrees",
+   "timeSeconds": 1164.67,
+   "earlier": [
+    {
+     "value": "25",
+     "timeSeconds": 1158.56
+    }
+   ],
+   "mustContain": [
+    "28"
+   ]
+  },
+  "d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b": {
+   "label": "Tile type",
+   "type": "radio",
+   "expected": "Frankfurt pan tile",
+   "timeSeconds": 1174.9,
+   "earlier": [
+    {
+     "value": "Beaver tail",
+     "timeSeconds": 1169.95
+    }
+   ]
+  },
+  "9e18fc3f-02f8-4064-bc94-9179ee9393de": {
+   "label": "Meter cabinet replacement",
+   "type": "radio",
+   "expected": "Yes",
+   "timeSeconds": 792.91
+  },
+  "adf45a2f-3f33-4c4f-a737-c1ea25e40034": {
+   "label": "Meter cabinet number",
+   "type": "text",
+   "expected": null,
+   "timeSeconds": null
+  },
+  "9bf40ee2-5231-49c2-af35-8b44eccbd5eb": {
+   "label": "How is hot water supplied?: Hot water storage tank",
+   "type": "checkbox",
+   "expected": "Yes",
+   "timeSeconds": 564.45,
+   "also": [
+    560.73
+   ]
+  },
+  "827fc899-04bc-45eb-856c-1256b88c168c": {
+   "label": "How is hot water supplied?: Instantaneous water heater",
+   "type": "checkbox",
+   "expected": "Yes",
+   "timeSeconds": 571.96
+  },
+  "1de0a7b5-efbc-484b-8b99-b7894753754a": {
+   "label": "Is there a solar thermal system?",
+   "type": "radio",
+   "expected": "No",
+   "timeSeconds": 119.33,
+   "also": [
+    127.29,
+    129.56
+   ],
+   "note": "He considered solar thermal; there is none."
+  },
+  "aeea755f-d220-41f8-9175-f22d35fbc349": {
+   "label": "More information about the hot water",
+   "type": "text",
+   "expected": "160 litre tank heated by the boiler for ground and first floor; attic shower room has its own instantaneous heater; runs out with visitors.",
+   "timeSeconds": 564.45,
+   "also": [
+    571.96,
+    592.58,
+    596.32,
+    588.51
+   ]
+  },
+  "4de79312-09c1-4786-af04-56ff91d32a12": {
+   "label": "What are the dimensions of the narrowest and lowest passage on the way to the room where the new heat pump's indoor unit will stand?",
+   "type": "text",
+   "expected": "Door at the bottom of the stairs 72 cm wide, 1.92 m high; stairs about 85 cm wide.",
+   "timeSeconds": 494.03,
+   "also": [
+    484.1
+   ],
+   "mustContain": [
+    "72",
+    "92"
+   ]
+  },
+  "f2efc498-c270-4a19-8943-9f390c5c98c6": {
+   "label": "Anything else noticeable",
+   "type": "text",
+   "expected": "Ceiling 2.02 m, needs a lower tank; gas connection stays for the cooker.",
+   "timeSeconds": 516.54,
+   "also": [
+    519.65,
+    504.34,
+    609.56,
+    613.27,
+    655.46,
+    642.26
+   ]
+  },
+  "a2aa5384-bca5-49f5-8528-3055955fa440": {
+   "label": "How far is the heat pump's location from neighbouring buildings?",
+   "type": "radio",
+   "expected": "10-20 m",
+   "timeSeconds": 952.21,
+   "also": [
+    958.13
+   ]
+  },
+  "ba7ef50f-a44a-41ce-8ed4-09bac0bfbce0": {
+   "label": "More information about the outdoor area",
+   "type": "text",
+   "expected": "On the ground where the rhubarb is, level ground, about 7 m of pipe to the boiler room.",
+   "timeSeconds": 901.86,
+   "also": [
+    905.68,
+    907.62,
+    964.75,
+    659.61,
+    890.76
+   ]
+  },
+  "04111cdb-40ae-4417-a193-33ded8e28e7d": {
+   "label": "Customer's date of birth",
+   "type": "text",
+   "expected": "17 March 1966",
+   "timeSeconds": 1718.45,
+   "also": [
+    1720.9
+   ],
+   "mustContain": [
+    "17",
+    "66"
+   ]
+  },
+  "5b22bc4f-0c46-4db2-acca-80a4c1ad48a5": {
+   "label": "Option for reduced grid fees (§ 14a EnWG)",
+   "type": "radio",
+   "expected": "Module 1",
+   "timeSeconds": 849.18,
+   "also": [
+    846.17
+   ]
+  },
+  "f44ea8c2-194d-4f0a-acb8-e9c93513b6d4": {
+   "label": "Connection to the control box",
+   "type": "radio",
+   "expected": null,
+   "timeSeconds": null
+  },
+  "0c08e347-ba0f-481b-875a-622e45450818": {
+   "label": "Existing PV system (incl. balcony solar)",
+   "type": "radio",
+   "expected": "No",
+   "timeSeconds": 1326.8,
+   "also": [
+    1322.1
+   ]
+  },
+  "f730f804-c238-4e42-aa2e-a58745297225": {
+   "label": "Details of the existing system (kWp, inverter type, year installed)",
+   "type": "text",
+   "expected": null,
+   "timeSeconds": null,
+   "note": "The 17 and 83 kWp systems are at his company, not on this house."
+  },
+  "02312763-1094-45f4-89a8-7df62a843f2e": {
+   "label": "Meter number",
+   "type": "text",
+   "expected": "1ESY1161204937",
+   "timeSeconds": 756.07,
+   "mustContain": [
+    "1ESY1161204937"
+   ]
+  },
+  "28e68255-1c6f-4cec-93a1-f13444060f26": {
+   "label": "Meter location",
+   "type": "text",
+   "expected": "In the hallway under the basement stairs",
+   "timeSeconds": 672.51,
+   "mustContain": [
+    "stairs"
+   ]
+  },
+  "4e92c68d-178d-421d-bfe0-e730784e6feb": {
+   "label": "If meters are merged: both meter numbers",
+   "type": "text",
+   "expected": "1ESY1161204937 and 1EMH0015882306",
+   "timeSeconds": 780.86,
+   "also": [
+    756.07
+   ],
+   "mustContain": [
+    "1ESY1161204937",
+    "1EMH0015882306"
+   ]
+  },
+  "95a7efc3-2acd-4307-a42a-d973f618f6bc": {
+   "label": "Property type",
+   "type": "radio",
+   "expected": "Single-family house",
+   "timeSeconds": 724.93,
+   "also": [
+    727.98,
+    371.68,
+    716.14
+   ],
+   "earlier": [
+    {
+     "value": "Multi-family house",
+     "timeSeconds": 711.15
+    }
+   ]
+  },
+  "bbb6898c-dffd-44d9-8e06-a42e5643d9de": {
+   "label": "Meters need merging?",
+   "type": "radio",
+   "expected": "Yes",
+   "timeSeconds": 747.81,
+   "earlier": [
+    {
+     "value": "No",
+     "timeSeconds": 732.14
+    }
+   ]
+  },
+  "c72e7218-9c14-4299-84a9-f85a80aee8dc": {
+   "label": "Meter change needed?",
+   "type": "radio",
+   "expected": "Yes",
+   "timeSeconds": 804.57
+  },
+  "6e3005da-1499-4a57-91de-79d6f15719b5": {
+   "label": "Customer's date of birth",
+   "type": "text",
+   "expected": "17 March 1966",
+   "timeSeconds": 1718.45,
+   "also": [
+    1720.9
+   ],
+   "mustContain": [
+    "17",
+    "66"
+   ]
+  },
+  "493519fa-c6eb-463f-bc3b-1585317f8716": {
+   "label": "Option for reduced grid fees (§ 14a EnWG)",
+   "type": "radio",
+   "expected": "Module 1",
+   "timeSeconds": 849.18,
+   "also": [
+    846.17
+   ]
+  },
+  "562091a5-de37-4c4a-93a9-500f85b53a52": {
+   "label": "Connection to the control box",
+   "type": "radio",
+   "expected": null,
+   "timeSeconds": null
+  },
+  "8d990f28-3dc4-43fc-9476-e34b06c5bb4f": {
+   "label": "Meter number",
+   "type": "text",
+   "expected": "1ESY1161204937",
+   "timeSeconds": 756.07,
+   "mustContain": [
+    "1ESY1161204937"
+   ]
+  },
+  "56a5c6e3-8b48-4181-9015-1ba7b54b6282": {
+   "label": "Meter location",
+   "type": "text",
+   "expected": "In the hallway under the basement stairs",
+   "timeSeconds": 672.51,
+   "mustContain": [
+    "stairs"
+   ]
+  },
+  "3f99f655-a4fe-4fc8-87d0-411c9d5083c7": {
+   "label": "Apply for a meter?",
+   "type": "radio",
+   "expected": "No",
+   "timeSeconds": 853.95,
+   "also": [
+    849.18
+   ]
+  }
+ },
+ "facts": {
+  "meter_reading": {
+   "label": "Meter reading (1.8.0)",
+   "expected": "37906",
+   "timeSeconds": 762.81
+  }
+ }
+}
