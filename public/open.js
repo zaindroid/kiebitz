@@ -57,3 +57,27 @@ export function verdictSpeech(result, max = 1400) {
   if (v.toConfirm?.length) out.push(`Please confirm: ${list(v.toConfirm, 3)}.`);
   return out.join(" ").slice(0, max);
 }
+
+/**
+ * The result as the phone knows it while entries are still waiting to be sent: an option the installer
+ * tapped or a value they typed counts as answered, and the template's show/hide rules are applied to it.
+ * Plain code, so it works with the network off. `visibility` is the function from the checklist rules.
+ */
+export function withLocal(template, result, entries, visibility) {
+  const mine = entries.filter((e) => e.kind === "text" && e.thing && e.pick);
+  if (!mine.length) return result;
+  const tasks = { ...result.tasks }, answered = new Set();
+  for (const e of mine) {
+    answered.add(e.thing);
+    tasks[e.thing] = { ...(tasks[e.thing] || { id: e.thing, label: e.label, evidence: [] }), state: "filled", value: e.pick.value ?? e.pick.label, valueLabel: e.pick.label, local: true, other: undefined };
+  }
+  const filled = (itemId, partId) => {
+    const radio = tasks[itemId], box = tasks[partId];
+    if (radio && radio.state === "filled" && radio.value === partId) return true;
+    if (box && box.state === "filled" && box.value === "yes") return true;
+    return result.slots?.[partId]?.state === "filled";
+  };
+  const hiddenItems = [...visibility(template, filled).hiddenItems];
+  const blockers = result.verdict.blockers.filter((b) => !answered.has(b.id));
+  return { ...result, tasks, hiddenItems, verdict: { ...result.verdict, blockers, ready: blockers.length === 0, toConfirm: (result.verdict.toConfirm || []).filter((c) => !answered.has(c.id)) } };
+}

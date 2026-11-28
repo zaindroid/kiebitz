@@ -23,7 +23,7 @@ export function createSpeaker({ apiKey, voice = VOICES.app, cacheDir = ".cache/s
     if (!apiKey) throw new Error("GRADIUM_API_KEY is not set, and this sentence is not in the cache.");
     for (let attempt = 0; ; attempt++) {
       const t0 = Date.now();
-      const res = await fetchImpl(URL_TTS, { method: "POST", headers: { "x-api-key": apiKey, "content-type": "application/json" }, body });
+      const res = await fetchImpl(URL_TTS, { method: "POST", headers: { "x-api-key": apiKey, "content-type": "application/json" }, body, signal: AbortSignal.timeout(60000) });
       const ms = Date.now() - t0;
       stats.ms += ms;
       if ((res.status === 429 || res.status >= 500) && attempt < retries) { await sleep(600 * 2 ** attempt); continue; }

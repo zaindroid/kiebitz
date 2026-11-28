@@ -193,6 +193,8 @@ export function createApp({ decide, generate = null, listen = null, speak = null
         return await route[2](req, res, url.pathname.match(route[1]).slice(1), url);
       }
       if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: "This method is not supported here." });
+      // the checklist rules are plain code; the installer view uses the same file to apply them offline
+      if (url.pathname === "/lib/checklist.mjs") return send(res, 200, readFileSync(join(ROOT, "core", "checklist.mjs")), TYPES[".mjs"]);
       let rel;
       try { rel = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname.slice(1)); } catch { return send(res, 400, "Bad request", "text/plain; charset=utf-8"); }
       const base = resolve(publicDir), file = resolve(base, rel);

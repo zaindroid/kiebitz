@@ -8,7 +8,7 @@ import { join } from "node:path";
 const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function createGenerator({ apiKey, model = "gemini-4-neon", cacheDir = ".cache/generate", fetchImpl = fetch, retries = 3, onCall = null } = {}) {
+export function createGenerator({ apiKey, model = "gemini-4-neon", cacheDir = ".cache/generate", fetchImpl = fetch, retries = 2, timeoutMs = 240000, onCall = null } = {}) {
   const stats = { requests: 0, cached: 0, inputTokens: 0, ms: 0 };
   async function generate({ system, parts, schema, model: useModel = model, info = {} }) {
     const body = JSON.stringify({
@@ -25,7 +25,12 @@ export function createGenerator({ apiKey, model = "gemini-4-neon", cacheDir = ".
     if (!apiKey) throw new Error("GEMINI_API_KEY is not set, and this request is not in the cache.");
     for (let attempt = 0; ; attempt++) {
       const t0 = Date.now();
-      const res = await fetchImpl(`${BASE}/${useModel}:generateContent`, { method: "POST", headers: { "x-goog-api-key": apiKey, "content-type": "application/json" }, body });
+      let res;
+      try { res = await fetchImpl(`${BASE}/${useModel}:generateContent`, { method: "POST", headers: { "x-goog-api-key": apiKey, "content-type": "application/json" }, body, signal: AbortSignal.timeout(timeoutMs) }); }
+      catch (error) {
+        if (attempt < retries) { await sleep(600 * 2 ** attempt); continue; }
+        throw new Error(`Gemini ${useModel} did not answer (${error.name === "TimeoutError" ? "timed out" : "no connection"}).`);
+      }
       const ms = Date.now() - t0;
       stats.ms += ms;
       if ((res.status === 429 || res.status >= 500) && attempt < retries) { await sleep(600 * 2 ** attempt); continue; }

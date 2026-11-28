@@ -7,7 +7,7 @@ import { join } from "node:path";
 const URL = "https://generativelanguage.googleapis.com/v1beta/decisions";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function createDecider({ apiKey, model = "gemini-decision-1", cacheDir = ".cache/decisions", fetchImpl = fetch, retries = 3, onCall = null } = {}) {
+export function createDecider({ apiKey, model = "gemini-decision-1", cacheDir = ".cache/decisions", fetchImpl = fetch, retries = 3, timeoutMs = 90000, onCall = null } = {}) {
   const stats = { requests: 0, cached: 0, inputTokens: 0, ms: 0 };
   // `info` ({visit, pass}) is only passed on to onCall, for the run log.
   async function decide(input, questions, info = {}) {
@@ -17,7 +17,12 @@ export function createDecider({ apiKey, model = "gemini-decision-1", cacheDir = 
     if (!apiKey) throw new Error("GEMINI_API_KEY is not set, and this request is not in the cache.");
     for (let attempt = 0; ; attempt++) {
       const t0 = Date.now();
-      const res = await fetchImpl(URL, { method: "POST", headers: { "x-goog-api-key": apiKey, "content-type": "application/json" }, body });
+      let res;
+      try { res = await fetchImpl(URL, { method: "POST", headers: { "x-goog-api-key": apiKey, "content-type": "application/json" }, body, signal: AbortSignal.timeout(timeoutMs) }); }
+      catch (error) { // no answer in time, or no connection: try again, then give up with a plain message
+        if (attempt < retries) { await sleep(600 * 2 ** attempt); continue; }
+        throw new Error(`Decisions API did not answer (${error.name === "TimeoutError" ? "timed out" : "no connection"}).`);
+      }
       const ms = Date.now() - t0;
       stats.ms += ms;
       if ((res.status === 429 || res.status >= 500) && attempt < retries) { await sleep(600 * 2 ** attempt); continue; }

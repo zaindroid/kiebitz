@@ -45,3 +45,9 @@ label.btn.act:focus-within{outline:2px solid var(--pick);outline-offset:2px}
 .tools .note{flex-basis:100%;min-height:1.2em}
 .talk{flex:1;touch-action:none;user-select:none;-webkit-user-select:none}
 .talk[data-on="1"]{background:var(--miss);border-color:var(--miss)}
+.net[data-state="sending"]{background:var(--pick-bg);color:var(--pick)}
+.type.wide{flex-basis:100%}
+.queued .wait{padding:9px 12px;margin-bottom:6px;border:1px dashed #e6c36a;border-radius:10px;background:var(--warn-bg);color:var(--warn);font-size:14px}
+.card.waiting{border-color:#e6c36a}
+.foot{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.foot .btn{min-height:40px}

@@ -40,7 +40,7 @@ export function createListener({ apiKey, cacheDir = ".cache/listen", fetchImpl =
     const url = `${URL_ASR}?input_format=${format}&json_config=${encodeURIComponent(config)}`;
     for (let attempt = 0; ; attempt++) {
       const t0 = Date.now();
-      const res = await fetchImpl(url, { method: "POST", headers: { "x-api-key": apiKey, "content-type": mime }, body: buf });
+      const res = await fetchImpl(url, { method: "POST", headers: { "x-api-key": apiKey, "content-type": mime }, body: buf, signal: AbortSignal.timeout(60000) });
       const ms = Date.now() - t0;
       stats.ms += ms;
       if ((res.status === 429 || res.status >= 500) && attempt < retries) { await sleep(600 * 2 ** attempt); continue; }
