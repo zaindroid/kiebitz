@@ -63,8 +63,8 @@ export async function runLive({ template, transcript, decide, generate = null, o
   const read = generate && transcript.segments.length ? await readValues({ items: flatten(template), transcript, generate, decide, options: { lineMin: o.lineMin, passageSize: o.passageSize, overlap: o.overlap, concurrency: o.concurrency } }) : null;
   const heard = (upTo) => (read ? valuesSoFar(read, upTo ? transcript.segments[upTo - 1].timeSeconds : -1) : null);
   const results = await pool(points.map((upTo) => () => runPrefix({ template, transcript, decide, upTo, options, text: heard(upTo) })), concurrency);
-  const heard = {};
-  for (const result of results) keepHeard(heard, result);
+  const answers = {};
+  for (const result of results) keepHeard(answers, result);
   return points.map((upTo, i) => ({
     upTo, timeSeconds: upTo ? transcript.segments[upTo - 1].timeSeconds : 0,
     result: slim(results[i]), changed: i ? changes(results[i - 1], results[i]) : [],
