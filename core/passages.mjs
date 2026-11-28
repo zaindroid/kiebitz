@@ -13,3 +13,11 @@ export function makePassages(segments, size = 14, overlap = 4) {
   }
   return passages;
 }
+
+/** A quote is a line of the source, copied, with where it came from. Never text written by a model. */
+export function quoteOf(line, before, score, sure) {
+  return {
+    timeSeconds: line.timeSeconds, speaker: line.speaker, text: line.text, context: before ? `${before.speaker}: ${before.text}` : null, score, sure,
+    ...(line.origin && line.origin !== "transcript" ? { origin: line.origin } : {}), ...(line.message ? { message: true, at: line.at } : {}),
+  };
+}

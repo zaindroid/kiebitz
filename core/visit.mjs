@@ -9,7 +9,7 @@
 //
 // Combining the passes is plain code (see combine), so the same inputs always give the same result.
 import { flatten, visibility, tasksOf } from "./checklist.mjs";
-import { makePassages, transcriptText } from "./passages.mjs";
+import { makePassages, transcriptText, quoteOf } from "./passages.mjs";
 import { transcriptQuestions, NOT_STATED } from "./questions.mjs";
 import { pool } from "./decide.mjs";
 import { readValues } from "./values.mjs";
@@ -54,7 +54,7 @@ export function combine(votes, globalRanked, o) {
   return { state: "filled", value, confidence: Math.max(...mine.map((v) => v.p)), passages: mine.map((v) => v.passage).reverse(), others };
 }
 
-export async function runVisit({ template, transcript, decide, generate = null, options = {} }) {
+export async function runVisit({ template, transcript, decide, generate = null, text = null, options = {} }) {
   const o = { ...DEFAULTS, ...options };
   const items = flatten(template);
   const { questions, meta } = transcriptQuestions(items);
@@ -98,7 +98,7 @@ export async function runVisit({ template, transcript, decide, generate = null, 
     });
     return [...best.values()].map(({ id, value, li, score }) => {
       const line = p.lines[li], before = p.lines[li - 1];
-      return { id, value, quote: { timeSeconds: line.timeSeconds, speaker: line.speaker, text: line.text, context: before ? `${before.speaker}: ${before.text}` : null, score, sure: score >= o.lineMin } };
+      return { id, value, quote: quoteOf(line, before, score, score >= o.lineMin) };
     });
   });
   const quotes = (await pool(quoteJobs, o.concurrency)).flat();
@@ -124,7 +124,8 @@ export async function runVisit({ template, transcript, decide, generate = null, 
 
   // free-text items: asked of a text model, then every value is checked against its line (see values.mjs).
   // Without a text model they stay open and are counted as still to do.
-  const read = generate ? await readValues({ items, transcript, generate, decide, options: { lineMin: o.lineMin, passageSize: o.passageSize, overlap: o.overlap, concurrency: o.concurrency } }) : null;
+  // `text` hands in values that were read before, so a caller can show the closed answers first.
+  const read = text ?? (generate ? await readValues({ items, transcript, generate, decide, options: { lineMin: o.lineMin, passageSize: o.passageSize, overlap: o.overlap, concurrency: o.concurrency } }) : null);
   if (read) Object.assign(tasks, read.tasks);
 
   // template rules: show/hide, then which segments are ready
@@ -144,7 +145,7 @@ export async function runVisit({ template, transcript, decide, generate = null, 
       if (t.person) { pending.signatures++; continue; }
       const result = tasks[t.id];
       if (!result) { // not a closed question: a photo slot or free text, handled elsewhere
-        if (item.type === "Image") pending.photos++; else pending.text++;
+        if (item.type === "Image") pending.photos++; else if (item.type === "Freetext") pending.text++; // photo quality boxes are checked on each photo
         if (t.required) { seg.ready = false; seg.open.push(t.label); }
         continue;
       }

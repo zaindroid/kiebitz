@@ -12,6 +12,7 @@
 <header class="top">
   <div class="brand">Kiebitz</div>
   <label class="pick">Visit <select id="visit"></select></label>
+  <button class="btn ghost" id="new" type="button">New visit</button>
   <button class="btn" id="play" type="button">Play as live visit</button>
   <label class="pick">Speed <select id="speed"><option value="15">15x</option><option value="30" selected>30x</option><option value="60">60x</option><option value="120">120x</option></select></label>
   <span class="clock" id="clock"></span>
@@ -23,6 +24,11 @@
   <aside class="talk">
     <h2>Conversation</h2>
     <div class="lines" id="lines"></div>
+    <form class="say" id="say">
+      <select id="say-who" aria-label="Who said it"><option>Installer</option><option>Customer</option></select>
+      <input id="say-text" type="text" maxlength="2000" placeholder="Type what was said" autocomplete="off" aria-label="What was said">
+      <button class="btn" type="submit">Add</button>
+    </form>
   </aside>
 </main>
 <script src="app.js"></script>

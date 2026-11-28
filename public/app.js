@@ -14,7 +14,7 @@ function el(tag, props, ...kids) {
   return node;
 }
 const clean = (text) => String(text ?? "").replace(/<[^>]+>|\*\*/g, "").replace(/\s+/g, " ").trim();
-const clock = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+const clock = (s) => { const t = Math.round(s); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 const STATE = { filled: ["ok", "Filled"], missing: ["miss", "Missing"], unclear: ["warn", "Unclear"] };
 
 let lineNodes = new Map(); // timeSeconds -> transcript row
@@ -111,12 +111,26 @@ function lineRow(s, used, fresh) {
   return row;
 }
 
-function render(data) {
-  $("timing").textContent = data.live ? "" : `${data.result.counts.questions} questions, ${data.result.counts.passages} passages, ${data.seconds}s`;
-  if (data.live) renderLiveVerdict(data); else renderVerdict(data);
-
+// Every item node carries what it was drawn from, so an update only redraws the items that changed.
+const sigOf = (item, data) => JSON.stringify([data.result.tasks[item.id], (item.parts || []).map((p) => [data.result.tasks[p.id], data.result.slots?.[p.id]]), data.result.signatures?.[item.id]]);
+function drawItem(item, data) {
+  const node = renderItem(item, data);
+  if (node) { node.dataset.item = item.id; node.dataset.sig = sigOf(item, data); }
+  return node;
+}
+const usedLines = (data) => {
   const used = new Set();
   for (const t of Object.values(data.result.tasks)) for (const e of [...(t.evidence || []), ...(t.other || []).flatMap((o) => o.evidence || [])]) used.add(e.timeSeconds);
+  return used;
+};
+const segBadge = (info) => [`badge ${info.ready ? "ok" : "quiet"}`, info.ready ? "Ready to sign" : `${info.open.length} open`];
+const timingText = (data) => `${data.result.counts.questions} questions, ${data.result.counts.passages} passages, ${data.seconds}s`;
+
+function render(data) {
+  $("timing").textContent = data.live ? "" : timingText(data);
+  if (data.live) renderLiveVerdict(data); else renderVerdict(data);
+
+  const used = usedLines(data);
   lineNodes = new Map();
   $("lines").replaceChildren(...data.transcript.segments.map((s) => lineRow(s, used.has(s.timeSeconds))));
 
@@ -130,10 +144,52 @@ function render(data) {
       const shown = segment.items.filter((i) => !hidden.has(i.id));
       if (!shown.length) return null;
       return el("div", { class: "segment" },
-        el("div", { class: "seg-head" }, el("h3", { text: segment.name }), info ? el("span", { class: `badge ${info.ready ? "ok" : "quiet"}`, text: info.ready ? "Ready to sign" : `${info.open.length} open` }) : null),
-        shown.map((item) => renderItem(item, data)));
+        el("div", { class: "seg-head" }, el("h3", { text: segment.name }), info ? el("span", { class: segBadge(info)[0], "data-seg": info.key, text: segBadge(info)[1] }) : null),
+        shown.map((item) => drawItem(item, data)));
     }));
   }));
+}
+
+// ---- updates: the server says the result changed, and only what changed is redrawn ----
+let current = null, events = null;
+
+function update(data, changed) {
+  const before = current;
+  current = data;
+  if (!before || JSON.stringify(before.result.hiddenItems) !== JSON.stringify(data.result.hiddenItems)) render(data); // items appeared or went away
+  else {
+    $("timing").textContent = timingText(data);
+    renderVerdict(data);
+    for (const block of data.template.blocks) for (const segment of block.segments) for (const item of segment.items) {
+      const node = document.querySelector(`[data-item="${CSS.escape(item.id)}"]`);
+      if (node && node.dataset.sig !== sigOf(item, data)) node.replaceWith(drawItem(item, data));
+    }
+    for (const info of data.result.segments) {
+      const badge = document.querySelector(`[data-seg="${CSS.escape(info.key)}"]`);
+      if (badge) [badge.className, badge.textContent] = segBadge(info);
+    }
+    const fresh = data.transcript.segments.filter((s) => !lineNodes.has(s.timeSeconds));
+    for (const s of fresh) $("lines").append(lineRow(s, false, true));
+    const used = usedLines(data);
+    for (const [seconds, row] of lineNodes) row.classList.toggle("used", used.has(seconds));
+    if (fresh.length) $("lines").scrollTop = $("lines").scrollHeight;
+  }
+  for (const c of changed || []) {
+    const node = document.querySelector(`[data-task="${CSS.escape(c.id)}"]`), target = node && (node.closest(".item") || node);
+    if (target) { target.classList.remove("flash"); void target.offsetWidth; target.classList.add("flash"); }
+  }
+}
+
+function listen(id) {
+  if (events) events.close();
+  events = new EventSource(`/api/visits/${encodeURIComponent(id)}/events`);
+  events.addEventListener("result", async (message) => {
+    const event = JSON.parse(message.data);
+    if (live || !current || current.id !== id || event.version <= current.version) return;
+    const res = await fetch(`/api/visits/${encodeURIComponent(id)}`);
+    const data = await res.json();
+    if (res.ok && !live && current && current.id === id && data.version > current.version) update(data, event.changed);
+  });
 }
 
 // ---- live playback: the conversation comes in line by line and the checklist follows ----
@@ -206,10 +262,14 @@ async function load(id) {
   $("verdict").dataset.state = "";
   $("checklist").replaceChildren(); $("lines").replaceChildren(); $("timing").textContent = "";
   try {
-    const res = await fetch(`/api/visit?id=${encodeURIComponent(id)}`);
+    current = null;
+    const res = await fetch(`/api/visits/${encodeURIComponent(id)}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "The visit could not be read.");
+    if ($("visit").value !== id) return; // another visit was chosen meanwhile
+    current = data;
     render(data);
+    listen(id);
   } catch (error) {
     $("verdict").replaceChildren(el("h2", { text: "This visit could not be read." }), el("div", { class: "sub", text: error.message }));
   }
@@ -221,5 +281,24 @@ async function load(id) {
   select.replaceChildren(...visits.map((v) => el("option", { value: v.id, text: v.name })));
   select.addEventListener("change", () => { stopLive(false); load(select.value); });
   $("play").addEventListener("click", () => (live ? stopLive(true) : playLive(select.value)));
-  if (visits.length) { select.value = visits.at(-1).id; load(select.value); }
+  $("say").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = $("say-text").value.trim(), id = select.value;
+    if (!text || !id || live) return;
+    $("say-text").value = "";
+    $("timing").textContent = "Working it out…";
+    const res = await fetch(`/api/visits/${encodeURIComponent(id)}/text`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, speaker: $("say-who").value }) });
+    if (!res.ok) $("timing").textContent = (await res.json().catch(() => ({}))).error || "The line could not be added.";
+  });
+  $("new").addEventListener("click", async () => {
+    stopLive(false);
+    const res = await fetch("/api/visits", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: `Visit ${new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}` }) });
+    if (!res.ok) return;
+    const visit = await res.json();
+    select.append(el("option", { value: visit.id, text: visit.name }));
+    select.value = visit.id;
+    load(visit.id);
+  });
+  const wanted = new URLSearchParams(location.search).get("visit"), seeded = visits.filter((v) => v.seeded);
+  if (visits.length) { select.value = visits.some((v) => v.id === wanted) ? wanted : (seeded.at(-1) || visits.at(-1)).id; load(select.value); }
 })();

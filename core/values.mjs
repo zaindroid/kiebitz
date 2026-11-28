@@ -7,7 +7,7 @@
 // So a value only ever reaches the checklist together with an exact transcript line. A later value
 // replaces an earlier one; the earlier one is kept under `other`, as for closed questions.
 import { clean } from "./checklist.mjs";
-import { makePassages } from "./passages.mjs";
+import { makePassages, quoteOf as lineQuote } from "./passages.mjs";
 import { pool } from "./decide.mjs";
 
 /** Things the checklist has no field for but a photo slot asks to be readable. Compared with photos later. */
@@ -66,11 +66,12 @@ export async function readValues({ items, transcript, generate, decide, options 
   const o = { lineMin: 0.8, passageSize: 14, overlap: 4, concurrency: 4, ...options };
   const fields = textFields(items), segments = transcript.segments;
   const empty = { tasks: {}, facts: {}, dropped: [], counts: { fields: fields.length, claims: 0, kept: 0, checkRequests: 0 } };
-  if (!fields.length || !segments.length) return empty;
+  if (!fields.length) return empty;
 
   const ask = fields.map((f) => `${f.key}: ${f.label}${f.hint ? ` (${f.hint})` : ""}`).join("\n");
   const text = `Fields:\n${ask}\n\nTranscript of the visit${transcript.meetingName ? ` "${transcript.meetingName}"` : ""}:\n\n${segments.map(promptLine).join("\n")}`;
-  const answer = await generate({ system: SYSTEM, parts: [{ text }], schema: schemaFor(fields), info: { pass: "values" } });
+  // nothing said yet: every field is open, and no model is asked
+  const answer = !segments.length ? {} : await generate({ system: SYSTEM, parts: [{ text }], schema: schemaFor(fields), info: { pass: "values" } });
 
   // every (field, value, line) the model named, as long as the line exists
   const claims = [];
@@ -104,16 +105,14 @@ export async function readValues({ items, transcript, generate, decide, options 
     list.forEach((c, i) => { c.score = answers[`c${i}`]?.noul ?? 0; });
   }), o.concurrency);
 
-  const quoteOf = (c) => {
-    const line = segments[c.line], before = segments[c.line - 1];
-    return { timeSeconds: line.timeSeconds, speaker: line.speaker, text: line.text, context: before ? `${before.speaker}: ${before.text}` : null, score: c.score, sure: true };
-  };
+  const quoteOf = (c) => lineQuote(segments[c.line], segments[c.line - 1], c.score, true);
   const tasks = {}, facts = {};
   let kept = 0;
   for (const field of fields) {
     const ok = claims.filter((c) => c.field === field && c.score >= o.lineMin);
     const main = [...ok.filter((c) => c.role === "value"), ...ok.filter((c) => c.role === "more")];
-    const earlier = main.length ? ok.filter((c) => c.role === "earlier" && c.value !== main[0].value) : [];
+    // a correction belongs to a field with one value; a list of remarks has no "earlier"
+    const earlier = main.length === 1 ? ok.filter((c) => c.role === "earlier" && c.value !== main[0].value) : [];
     kept += main.length + earlier.length;
     const value = main.length ? [...new Set(main.map((c) => c.value))].join("; ") : null;
     for (const target of field.targets) {
@@ -121,7 +120,7 @@ export async function readValues({ items, transcript, generate, decide, options 
         id: target.id, itemId: target.id, kind: field.kind, label: field.label, segmentKey: target.segmentKey,
         state: main.length ? "filled" : "missing", value, valueLabel: value,
         confidence: main.length ? +Math.min(...main.map((c) => c.score)).toFixed(2) : 0,
-        evidence: main.map(quoteOf),
+        evidence: main.map(quoteOf), parts: main.map((c) => ({ value: c.value, timeSeconds: segments[c.line].timeSeconds })),
         ...(earlier.length ? { other: earlier.map((c) => ({ value: c.value, valueLabel: c.value, when: "earlier", evidence: [quoteOf(c)] })) } : {}),
       };
       if (field.kind === "fact") facts[target.id] = task; else tasks[target.id] = task;
@@ -130,4 +129,28 @@ export async function readValues({ items, transcript, generate, decide, options 
   // what the model said but the line check refused, for --debug and the run log
   const dropped = claims.filter((c) => !(c.score >= o.lineMin)).map((c) => ({ label: c.field.label, role: c.role, value: c.value, timeSeconds: segments[c.line].timeSeconds, score: +(c.score ?? 0).toFixed(2) }));
   return { tasks, facts, dropped, counts: { fields: fields.length, claims: claims.length, kept, checkRequests: byPassage.size } };
+}
+
+/**
+ * What of these values had been said by `seconds` into the visit. Used when a recorded visit is played
+ * back: a value appears when its line is heard, and a value that is corrected later shows first as it was.
+ */
+export function valuesSoFar(read, seconds) {
+  const cutTask = (task) => {
+    const parts = (task.parts || []).filter((p) => p.timeSeconds <= seconds);
+    const other = (task.other || []).filter((x) => x.evidence.every((e) => e.timeSeconds <= seconds));
+    if (parts.length) {
+      const value = [...new Set(parts.map((p) => p.value))].join("; "), evidence = task.evidence.filter((e) => e.timeSeconds <= seconds);
+      const { other: _, ...rest } = task;
+      return { ...rest, value, valueLabel: value, evidence, parts, ...(other.length ? { other } : {}) };
+    }
+    if (other.length) { // only the value that is replaced later has been said so far
+      const { other: _, ...rest } = task, first = other[0];
+      return { ...rest, state: "filled", value: first.value, valueLabel: first.value, evidence: first.evidence, parts: [{ value: first.value, timeSeconds: first.evidence[0].timeSeconds }] };
+    }
+    const { other: _, ...rest } = task;
+    return { ...rest, state: "missing", value: null, valueLabel: null, confidence: 0, evidence: [], parts: [] };
+  };
+  const each = (group) => Object.fromEntries(Object.entries(group).map(([id, task]) => [id, cutTask(task)]));
+  return { ...read, tasks: each(read.tasks), facts: each(read.facts) };
 }

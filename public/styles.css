@@ -77,3 +77,8 @@ h2,h3,h4{margin:0;color:var(--ink)}
 .line.new{animation:flash 1.2s ease-out}
 .progress{height:4px;border-radius:2px;background:#d5dcf0;margin-top:12px;overflow:hidden}
 .progress i{display:block;height:100%;background:var(--pick);transition:width .3s linear}
+.btn.ghost{background:var(--card);color:var(--ink);border-color:var(--line)}
+.part.flash{animation:flash 1.4s ease-out}
+.say{display:flex;gap:6px;padding:10px;border-top:1px solid var(--line)}
+.say input,.say select{font:14px var(--sans);padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);min-width:0}
+.say input{flex:1}
