@@ -36,9 +36,9 @@ const secs = ((Date.now() - t0) / 1000).toFixed(1);
 const v = result.verdict;
 console.log(`\n${result.meetingName || transcriptPath}`);
 console.log(v.ready ? "VERDICT: no closed item is blocking." : `VERDICT: ${v.blockers.length} thing${v.blockers.length === 1 ? "" : "s"} would bring you back.`);
-for (const b of v.blockers) console.log(`  - ${b.label} (${b.state}${b.candidates ? ": " + b.candidates.map((c) => `${c.valueLabel} ${c.p}`).join(" or ") : ""})`);
+for (const b of v.blockers) console.log(`  - ${b.label} (${b.state}${b.candidates ? ": " + b.candidates.map((c) => `${c.valueLabel} ${c.p}${c.from ? ` in the ${c.from}` : ""}`).join(" or ") : ""})`);
 if (v.toConfirm.length) { console.log("Said two ways during the visit, please confirm:"); for (const c of v.toConfirm) console.log(`  - ${c.label}: "${c.now}", but ${c.other.map((x) => `${x.when} "${x.valueLabel}"`).join(", ")}`); }
-if (v.optional.length) { console.log("Unclear, not required:"); for (const c of v.optional) console.log(`  - ${c.label}${c.candidates ? ` (${c.candidates.map((x) => `${x.valueLabel} ${x.p}`).join(" or ")})` : ""}`); }
+if (v.optional.length) { console.log("Unclear, not required:"); for (const c of v.optional) console.log(`  - ${c.label}${c.candidates ? ` (${c.candidates.map((x) => `${x.valueLabel} ${x.p}${x.from ? ` in the ${x.from}` : ""}`).join(" or ")})` : ""}`); }
 console.log(`Still to do elsewhere: ${v.pending.photos} photo slots, ${v.pending.text} text fields, ${v.pending.signatures} signatures.\n`);
 
 const mark = { filled: "FILLED ", missing: "MISSING", unclear: "UNCLEAR" };

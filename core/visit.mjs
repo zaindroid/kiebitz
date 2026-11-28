@@ -38,7 +38,7 @@ export function combine(votes, globalRanked, o) {
   }
   const last = votes[votes.length - 1];
   if (gNames && !votes.some((v) => v.value === g.id)) {
-    return { state: "unclear", confidence: g.p, candidates: [g, { id: last.value, p: last.p }], passages: [], others: [] };
+    return { state: "unclear", confidence: g.p, candidates: [{ ...g, from: "whole conversation" }, { id: last.value, p: last.p, from: "one passage" }], passages: [], others: [] };
   }
   const leaning = globalRanked.find((r) => r.id !== NOT_STATED && votes.some((v) => v.value === r.id));
   const value = gNames ? g.id : leaning ? leaning.id : last.value;
@@ -113,7 +113,7 @@ export async function runVisit({ template, transcript, decide, options = {} }) {
       id, itemId: m.itemId, kind: m.kind, label: m.label, segmentKey: m.segmentKey, state: f.state,
       value: f.value ?? null, valueLabel: f.value ? labelOf(id, f.value) : null, confidence: +f.confidence.toFixed(2), evidence,
       ...(f.state === "filled" && !evidence.length ? { weakEvidence: true } : {}),
-      ...(f.candidates ? { candidates: f.candidates.map((c) => ({ value: c.id, valueLabel: labelOf(id, c.id), p: +c.p.toFixed(2) })) } : {}),
+      ...(f.candidates ? { candidates: f.candidates.map((c) => ({ value: c.id, valueLabel: labelOf(id, c.id), p: +c.p.toFixed(2), ...(c.from ? { from: c.from } : {}) })) } : {}),
       ...(other.length ? { other } : {}),
       votes: f.votes.map((v) => ({ at: Math.round(passages[v.passage].lines[0].timeSeconds), valueLabel: labelOf(id, v.value), p: +v.p.toFixed(2) })),
       whole: ranked(global[id]).slice(0, 2).map((r) => ({ valueLabel: r.id === NOT_STATED ? "(not stated)" : labelOf(id, r.id), p: +r.p.toFixed(2) })),

@@ -64,7 +64,7 @@ function renderItem(item, data) {
       return el("div", { class: "item", "data-task": item.id },
         el("div", { class: "item-head" }, el("span", { class: "item-title", text: clean(item.title) }), badge(t), el("span", { class: "conf", text: t.confidence.toFixed(2) })),
         el("div", { class: "options" }, item.parts.map((p) => el("span", { class: `opt${t.state === "filled" && t.value === p.id ? " on" : maybe.has(p.id) ? " maybe" : ""}`, text: p.text }))),
-        t.state === "unclear" && t.candidates ? el("div", { class: "note", text: "No option fits clearly. Closest: " + t.candidates.map((c) => `${c.valueLabel} (${c.p.toFixed(2)})`).join(", ") + "." }) : null,
+        t.state === "unclear" && t.candidates ? el("div", { class: "note", text: (t.candidates.some((c) => c.from) ? "The conversation points two ways: " + t.candidates.map((c) => `${c.valueLabel} (${c.from}, ${c.p.toFixed(2)})`).join(" and ") : "No option fits clearly. Closest: " + t.candidates.map((c) => `${c.valueLabel} (${c.p.toFixed(2)})`).join(", ") + ".") }) : null,
         evidence(t));
     }
     case "Checkbox": {
