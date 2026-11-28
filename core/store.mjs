@@ -79,6 +79,8 @@ export function createStore({ dir = join("data", "visits"), seedDir = null, now 
       if (wanted.length < 8) return null;
       return [...visits.values()].filter((v) => v.phone && digits(v.phone) === wanted).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] || null;
     },
+    /** The visit whose homeowner link has this token hash, or null. */
+    byLink(tokenHash) { return [...visits.values()].find((v) => v.link?.tokenHash === tokenHash) || null; },
     update(id, patch) { const visit = get(id); Object.assign(visit, patch); return save(visit); },
     /** One line or many. `lines` is [{speaker, text, timeSeconds?}]; lines without a time are stamped in order. */
     addLines(id, lines, { origin = "typed", kind = "line", extra = {} } = {}) {

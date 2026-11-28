@@ -12,6 +12,7 @@ import { createListener } from "./core/listen.mjs";
 import { createSpeaker } from "./core/speak.mjs";
 import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply } from "./core/whatsapp.mjs";
 import { sniff } from "./core/uploads.mjs";
+import { createLinks, createVerifier } from "./core/homeowner.mjs";
 import { createEngine } from "./core/engine.mjs";
 import { checkUpload, LIMITS } from "./core/uploads.mjs";
 import { flatten } from "./core/checklist.mjs";
@@ -50,7 +51,7 @@ const readJson = async (req, limit = 256 * 1024) => {
   throw fail(400, "The request is not valid JSON.");
 };
 
-export function createApp({ decide, generate = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
+export function createApp({ decide, generate = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", verifier = null, publicBase = "", samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
   const template = JSON.parse(readFileSync(join(dataDir, templateFile), "utf8"));
   const store = createStore({ dir: visitsDir, seedDir: dataDir });
   const items = flatten(template), partIds = new Set(items.filter((i) => i.type === "Image").flatMap((i) => i.parts.map((p) => p.id)));
@@ -69,6 +70,10 @@ export function createApp({ decide, generate = null, listen = null, speak = null
   const extras = async (visit) => ({ photos: await pool(photosOf(visit).map((source) => () => look(visit, source)), 3), signatures: visit.signatures || {} });
   const engine = createEngine({ store, template, decide, generate, extras });
   const lives = new Map(); // visit id -> promise of its live steps, worked out once
+  const links = createLinks({ store, verifier: verifier || createVerifier({}) });
+  /** What the homeowner is asked for: the required photo slots that are still open, with why. */
+  const wanted = (data) => Object.values(data.result.slots || {}).filter((slot) => !slot.hidden && slot.required && slot.state !== "filled")
+    .map((slot) => ({ id: slot.id, label: slot.label.split(": ").pop(), state: slot.state, reason: slot.reason }));
 
   const send = (res, status, body, type = "application/json") => {
     res.writeHead(status, { ...SECURITY, "content-type": type, "cache-control": "no-store" });
@@ -205,6 +210,28 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const beat = setInterval(() => res.write(": still here\n\n"), 25000);
       req.on("close", () => { off(); clearInterval(beat); });
     }],
+    // the homeowner's link: made by the installer, opened by the homeowner, unlocked with a code sent to their phone
+    ["POST", /^\/api\/visits\/([a-z0-9-]+)\/link$/, async (req, res, [id]) => {
+      const { token, expiresAt } = links.create(id);
+      const origin = publicBase || `http://${req.headers.host}`;
+      send(res, 201, { url: `${origin.replace(/\/$/, "")}/h/${token}`, expiresAt });
+    }],
+    ["GET", /^\/api\/h\/([A-Za-z0-9_-]{1,64})$/, async (req, res, [token]) => {
+      const state = links.state(token, req.headers["x-session"]);
+      send(res, 200, state.verified ? { ...state, wanted: wanted(await engine.get(links.open(token, req.headers["x-session"]).id)) } : state);
+    }],
+    ["POST", /^\/api\/h\/([A-Za-z0-9_-]{1,64})\/code$/, async (req, res, [token]) => send(res, 200, await links.sendCode(token))],
+    ["POST", /^\/api\/h\/([A-Za-z0-9_-]{1,64})\/verify$/, async (req, res, [token]) => send(res, 200, await links.checkCode(token, (await readJson(req, 1024)).code))],
+    ["POST", /^\/api\/h\/([A-Za-z0-9_-]{1,64})\/photo$/, async (req, res, [token], url) => {
+      const visit = links.open(token, req.headers["x-session"]); // refused before the body is read
+      const slot = url.searchParams.get("slot");
+      if (!slot || !partIds.has(slot)) throw fail(400, "Unknown photo slot.");
+      const body = await readBody(req, LIMITS.photo);
+      const source = store.addFile(visit.id, body, checkUpload(body, "photo"), { origin: "homeowner", extra: { slot } });
+      await engine.touch(visit.id);
+      const now = engine.peek(visit.id)?.result.slots?.[slot], photo = now?.photos.find((p) => p.file === source.file);
+      send(res, 201, { usable: photo ? photo.usable : null, reason: photo?.reason || null, wanted: wanted(engine.peek(visit.id)) });
+    }],
     // WhatsApp: an exported chat with its media, and live messages from the Vonage sandbox
     ["POST", /^\/api\/visits\/([a-z0-9-]+)\/chat$/, async (req, res, [id]) => {
       store.get(id);
@@ -275,6 +302,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
         return await route[2](req, res, url.pathname.match(route[1]).slice(1), url);
       }
       if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: "This method is not supported here." });
+      if (/^\/h\/[A-Za-z0-9_-]{1,64}$/.test(url.pathname)) return send(res, 200, readFileSync(join(publicDir, "home.html")), TYPES[".html"]); // the page itself knows nothing; it asks the API
       // the checklist rules are plain code; the installer view uses the same file to apply them offline
       if (url.pathname === "/lib/checklist.mjs") return send(res, 200, readFileSync(join(ROOT, "core", "checklist.mjs")), TYPES[".mjs"]);
       let rel;
@@ -299,5 +327,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const port = Number(process.env.PORT) || 8787;
   const env = process.env;
   const whatsapp = createWhatsApp({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_WHATSAPP_NUMBER });
-  createServer(createApp({ decide, generate, ...voice, whatsapp, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "" })).listen(port, "127.0.0.1", () => console.log(`Kiebitz is on http://localhost:${port}`));
+  createServer(createApp({ decide, generate, ...voice, whatsapp, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "",
+    verifier: createVerifier({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET }), publicBase: env.PUBLIC_BASE_URL || "" })).listen(port, "127.0.0.1", () => console.log(`Kiebitz is on http://localhost:${port}`));
 }

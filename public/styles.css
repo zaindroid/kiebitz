@@ -100,3 +100,7 @@ h2,h3,h4{margin:0;color:var(--ink)}
 .risk{margin-top:5px;padding:4px 8px;border-radius:6px;background:var(--warn-bg);color:var(--warn);font-size:13px}
 .verdict .clash{color:var(--miss)}
 .signature{display:block;max-width:260px;height:auto;margin-top:6px;border:1px solid var(--line);border-radius:6px;background:#fff}
+.say.link{border-top:0;padding:8px 0 0;flex-wrap:wrap;align-items:center}
+.say.link input{flex:0 1 260px}
+.home-link{margin-top:10px}
+.home-link>input{width:100%;max-width:620px;font:13px var(--mono);padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}

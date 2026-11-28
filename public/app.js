@@ -91,6 +91,28 @@ function shownNote(data, task) {
     data.id ? el("div", { class: "thumbs" }, thumb(data, { file: task.shown.file, usable: true }, task.label)) : null];
 }
 
+// ---- the homeowner's link: made here, sent to the customer by the installer ----
+const madeLinks = new Map(); // visit id -> {url, expiresAt}
+function homeLink(data) {
+  const made = madeLinks.get(data.id);
+  const phone = el("input", { type: "tel", maxlength: "20", placeholder: data.phone ? "Phone number is saved" : "Customer's phone, with country code", autocomplete: "off", "aria-label": "Customer's phone number" });
+  const note = el("span", { class: "note" });
+  const form = el("form", { class: "say link" , onsubmit: async (event) => {
+    event.preventDefault();
+    const post = (path, json) => fetch(`/api/visits/${encodeURIComponent(data.id)}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(json || {}) });
+    try {
+      if (phone.value.trim()) { const saved = await post("/phone", { phone: phone.value.trim() }); if (!saved.ok) throw new Error((await saved.json()).error); }
+      const res = await post("/link"), out = await res.json();
+      if (!res.ok) throw new Error(out.error);
+      madeLinks.set(data.id, out);
+      form.replaceWith(homeLink({ ...data, phone: true }));
+    } catch (error) { note.textContent = error.message || "The link could not be made."; }
+  } }, phone, el("button", { class: "btn ghost small", type: "submit", text: made ? "Make a new link" : "Make a link for the homeowner" }), note);
+  if (!made) return form;
+  return el("div", { class: "home-link" }, el("input", { type: "text", readonly: true, value: made.url, "aria-label": "Link for the homeowner", onfocus: (event) => event.target.select() }),
+    el("div", { class: "note", text: `For the homeowner to add missing photos. Works until ${sentAt(made.expiresAt)}; a code is sent to their phone before anything can be added.` }), form);
+}
+
 function renderItem(item, data) {
   const tasks = data.result.tasks;
   if (data.result.hiddenItems.includes(item.id)) return null;
@@ -152,7 +174,7 @@ function renderVerdict(data) {
   if (v.risks?.length) box.append(el("div", { class: "sub" }, "Seen in the photos: ", v.risks.map((r, i) => [i ? "; " : "", link(r.id, r.text)])));
   if (data.result.loosePhotos?.length) box.append(el("div", { class: "sub" }, `${data.result.loosePhotos.length} photo${data.result.loosePhotos.length === 1 ? " fits" : "s fit"} no slot: `,
     el("span", { class: "thumbs inline" }, data.result.loosePhotos.map((ph) => [thumb(data, ph, "Photo without a slot"), ph.reason ? el("span", { class: "note bad", text: ph.reason }) : null]))));
-  if (data.id) box.append(addPhoto(data, null, "Add a photo"));
+  if (data.id) box.append(addPhoto(data, null, "Add a photo"), homeLink(data));
   if (v.toConfirm.length) box.append(el("div", { class: "sub" }, "Said two ways during the visit, please confirm: ",
     v.toConfirm.map((c, i) => [i ? "; " : "", el("button", { class: "link", type: "button", onclick: () => jumpTo(c.id), text: `${c.label}: ${c.now}, but ${c.other.map((x) => `${x.when} ${x.valueLabel}`).join(", ")}` })])));
   if (v.optional.length) box.append(el("div", { class: "sub" }, "Unclear, not required: ",
