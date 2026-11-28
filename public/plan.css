@@ -13,3 +13,5 @@
 section.twin{margin:18px 24px 0;padding:14px 16px;border-radius:12px;background:var(--card);border:1px solid var(--line)}
 .plan section.twin{margin:0 0 16px}
 .twin-pins .chip{min-height:36px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;font:500 13.5px var(--sans);cursor:pointer}
+.names .type{margin-top:8px;align-items:center;max-width:520px}
+.names input{flex:1;font:15px var(--sans);min-height:40px;padding:6px 10px;border:1px solid var(--line);border-radius:8px}

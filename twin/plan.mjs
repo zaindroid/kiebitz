@@ -307,7 +307,7 @@ export function planFigure({ width, height, rooms, widthMetres = 10, labels = []
     const label = labels.find((l) => !used.has(l) && inside([l.x * width, l.y * height], poly));
     if (label) used.add(label);
     const name = String(label?.name || `Room ${i + 1}`).replace(/[<>]/g, "").slice(0, 40), c = centre(poly);
-    return { id: `room-${i + 1}`, name, role: `${(area(poly) * k * k).toFixed(1)} m2`, labelAt: { x: r2(c[0]), y: r2(c[1]), z: 0.45 },
+    return { id: `room-${i + 1}`, name, size: `${(area(poly) * k * k).toFixed(1)} m2`, role: `${(area(poly) * k * k).toFixed(1)} m2`, labelAt: { x: r2(c[0]), y: r2(c[1]), z: 0.45 },
       solids: [{ shape: "prism", points: poly.map(([x, y]) => [r2(x), r2(y)]), z: 0.1, h: 0.3, look: LOOKS[i % LOOKS.length] }] };
   });
   parts.unshift({ id: "base", name: "Plan", role: "The outline of the plan.", ghost: true, solids: [{ shape: "box", x: 0, y: 0, z: 0, w: r2(width), d: r2(height), h: 0.1, look: "base" }] });

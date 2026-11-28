@@ -20,6 +20,7 @@ import { planPins, suggestCorners } from "./core/pins.mjs";
 import { nodeVectoriser } from "./core/vector.mjs";
 import { createRunLog } from "./core/runlog.mjs";
 import { createPositions, locate, outlineOf, SOURCES } from "./core/position.mjs";
+import { scanFigure, SCAN_MAX } from "./core/scan.mjs";
 import { scoreVisit } from "./core/score.mjs";
 import { createEngine } from "./core/engine.mjs";
 import { checkUpload, LIMITS } from "./core/uploads.mjs";
@@ -279,6 +280,32 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const figure = planFigure({ ...traced, rooms: findRooms(traced), widthMetres, labels, title: store.get(id).name });
       store.update(id, { plan: { figure, manual: {}, at: new Date().toISOString() } });
       send(res, 201, { rooms: figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })) });
+    }],
+    // a 3D scan of the house (OBJ or PLY from a scanner app) instead of a paper plan: the model is in real metres
+    ["POST", /^\/api\/visits\/([a-z0-9-]+)\/scan$/, async (req, res, [id], url) => {
+      const visit = store.get(id), up = url.searchParams.get("up");
+      const body = await readBody(req, SCAN_MAX);
+      const { figure, info } = scanFigure(body, { up: ["x", "y", "z"].includes(up) ? up : null, title: visit.name });
+      store.update(id, { plan: { figure, manual: {}, source: "scan", info, at: new Date().toISOString() } });
+      positions.clear(id);
+      send(res, 201, { ...info, rooms: figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })) });
+    }],
+    // a room's name: a scan has none, and the pins are placed by them ("Hall", "Boiler room", "Stairs")
+    ["POST", /^\/api\/visits\/([a-z0-9-]+)\/plan\/room$/, async (req, res, [id]) => {
+      const visit = store.get(id), json = await readJson(req, 2048);
+      if (!visit.plan) throw fail(404, "This visit has no floor plan yet.");
+      const name = String(json.name ?? "").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, 40);
+      const part = visit.plan.figure.parts.find((p) => p.id === json.id && p.id !== "base");
+      if (!part || !name) throw fail(400, "Give a room of this plan and a name for it.");
+      part.name = name;
+      store.update(id, { plan: { ...visit.plan } });
+      send(res, 200, { id: part.id, name });
+    }],
+    ["GET", /^\/api\/samples\/scan\.obj$/, async (req, res) => {
+      const file = join(samplesDir, "scan.obj");
+      if (!existsSync(file)) throw fail(404, "Not found.");
+      res.writeHead(200, { ...SECURITY, "content-type": "text/plain; charset=utf-8", "cache-control": "private, max-age=3600" });
+      res.end(readFileSync(file));
     }],
     ["GET", /^\/api\/visits\/([a-z0-9-]+)\/plan$/, async (req, res, [id]) => {
       const visit = store.get(id);

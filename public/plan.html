@@ -26,6 +26,15 @@
     </div>
     <div class="note" id="pick-note" aria-live="polite"></div>
   </section>
+  <section class="step" id="scan">
+    <h2>Or a 3D scan of the house</h2>
+    <p class="note">An OBJ or PLY file from a scanner app, made with a LiDAR phone or from photos. The model then has the real sizes.</p>
+    <div class="row">
+      <label class="btn act">Choose a scan<input class="file" id="scan-file" type="file" accept=".obj,.ply"></label>
+      <button class="btn ghost act" id="scan-sample" type="button">Use the sample scan</button>
+    </div>
+    <div class="note" id="scan-note" aria-live="polite"></div>
+  </section>
   <section class="step" id="mark" hidden>
     <h2>2. Mark the four corners of the outer walls</h2>
     <p class="note" id="mark-note">Drag the four dots onto the corners.</p>
@@ -37,6 +46,11 @@
     <div class="note" id="make-note" aria-live="polite"></div>
   </section>
   <section class="step twin" id="twin" hidden></section>
+  <section class="step" id="names" hidden>
+    <h2>Room names</h2>
+    <p class="note">Pins are placed by the room's name: the meter cabinet in the hall, the indoor unit in the boiler room, the narrow passage on the stairs.</p>
+    <div class="names" id="name-list"></div>
+  </section>
 </main>
 <script type="module" src="plan.js"></script>
 </body>

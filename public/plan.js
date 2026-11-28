@@ -75,11 +75,40 @@ async function make() {
 async function show() {
   const shown = await mountTwin($("twin"), visit, (id) => { location.href = `index.html?visit=${encodeURIComponent(visit)}&item=${encodeURIComponent(id)}`; });
   if (shown) $("twin").scrollIntoView({ behavior: "smooth", block: "start" });
+  names();
+}
+
+// ---- a 3D scan instead of a paper plan ----
+async function takeScan(blob) {
+  $("scan-note").textContent = "Reading the scan and looking for the rooms…";
+  try {
+    const made = await api(`/api/visits/${encodeURIComponent(visit)}/scan`, { method: "POST", body: blob, type: "application/octet-stream" });
+    $("scan-note").textContent = `${made.rooms.length} rooms in a house of ${made.width} by ${made.depth} m, from ${made.points.toLocaleString("en-GB")} points: ${made.rooms.map((r) => `${r.name} (${r.size})`).join(", ")}.`;
+    await show();
+  } catch (error) { $("scan-note").textContent = error.message; }
+}
+
+// ---- room names ----
+async function names() {
+  let plan;
+  try { plan = await api(`/api/visits/${encodeURIComponent(visit)}/plan`); } catch { return; }
+  $("names").hidden = !plan.has;
+  if (!plan.has) return;
+  $("name-list").replaceChildren(...plan.rooms.map((room) => {
+    const input = el("input", { type: "text", maxlength: "40", value: room.name, "aria-label": `Name of ${room.name}` }), note = el("span", { class: "note", text: room.size });
+    return el("form", { class: "type", onsubmit: async (event) => {
+      event.preventDefault();
+      try { await api(`/api/visits/${encodeURIComponent(visit)}/plan/room`, { method: "POST", json: { id: room.id, name: input.value } }); note.textContent = "Saved."; await mountTwin($("twin"), visit, (id) => { location.href = `index.html?visit=${encodeURIComponent(visit)}&item=${encodeURIComponent(id)}`; }); }
+      catch (error) { note.textContent = error.message; }
+    } }, input, el("button", { class: "btn ghost", type: "submit", text: "Save" }), note);
+  }));
 }
 
 $("file").addEventListener("change", () => { if ($("file").files[0]) take($("file").files[0]); });
 $("sample").addEventListener("click", async () => { try { take(await (await fetch("/api/samples/plan.jpg")).blob()); } catch { $("pick-note").textContent = "The sample plan could not be loaded."; } });
 $("make").addEventListener("click", make);
+$("scan-file").addEventListener("change", () => { if ($("scan-file").files[0]) takeScan($("scan-file").files[0]); });
+$("scan-sample").addEventListener("click", async () => { try { takeScan(await (await fetch("/api/samples/scan.obj")).blob()); } catch { $("scan-note").textContent = "The sample scan could not be loaded."; } });
 $("back").href = `index.html?visit=${encodeURIComponent(visit)}`;
 (async () => {
   try { const { visits } = await api("/api/visits"); $("name").textContent = visits.find((v) => v.id === visit)?.name || "Unknown visit"; } catch { /* the name is only a label */ }
