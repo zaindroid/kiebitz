@@ -1,6 +1,9 @@
 .env
 node_modules/
 *.log
+*.key
+.cache/
+out/
 out.svg
 raw-response.json
 data/reonic/photos/

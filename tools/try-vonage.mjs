@@ -3,9 +3,9 @@
 //
 // Needs VONAGE_API_KEY and VONAGE_API_SECRET in .env.
 //
-//   node --env-file=.env vonage-verify-test.mjs send 4917XXXXXXXX
-//   node --env-file=.env vonage-verify-test.mjs check <request_id> <code>
-//   node --env-file=.env vonage-verify-test.mjs cancel <request_id>
+//   node --env-file=.env tools/try-vonage.mjs send 4917XXXXXXXX
+//   node --env-file=.env tools/try-vonage.mjs check <request_id> <code>
+//   node --env-file=.env tools/try-vonage.mjs cancel <request_id>
 //
 // The secret is never printed.
 

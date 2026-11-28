@@ -1,0 +1,12 @@
+{
+  "name": "kiebitz",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Site visit copilot: fills the installer's checklist with evidence and says what is missing before they leave.",
+  "license": "MIT",
+  "engines": { "node": ">=20.6" },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "start": "node --env-file=.env server.mjs"
+  }
+}

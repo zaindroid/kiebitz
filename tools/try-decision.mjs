@@ -2,10 +2,10 @@
 //
 // 1) Whole checklist against one transcript, in ONE request. The questions are built from Reonic's
 //    checklist template, so any template works:
-//      node --env-file=.env decision-test.mjs checklist data/reonic/checklist.example.en.json data/reonic/transcript-3.json
+//      node --env-file=.env tools/try-decision.mjs checklist data/reonic/checklist.example.en.json data/reonic/transcript-3.json
 //
 // 2) One photo: which slot it belongs to, Reonic's four photo-quality checks, and risk flags:
-//      node --env-file=.env decision-test.mjs photo data/reonic/checklist.example.en.json data/reonic/photos/<file>.jpeg
+//      node --env-file=.env tools/try-decision.mjs photo data/reonic/checklist.example.en.json data/reonic/photos/<file>.jpeg
 //
 // Add --dry to print the questions without calling the API. The key is never printed.
 
@@ -17,7 +17,7 @@ const dry = args.includes("--dry");
 const [mode, checklistPath, target] = args.filter((a) => a !== "--dry");
 const KEY = process.env.GEMINI_API_KEY;
 if (!["checklist", "photo"].includes(mode) || !checklistPath || !target) {
-  console.error("Usage: decision-test.mjs checklist <checklist.json> <transcript.json> [--dry]\n       decision-test.mjs photo <checklist.json> <photo> [--dry]");
+  console.error("Usage: tools/try-decision.mjs checklist <checklist.json> <transcript.json> [--dry]\n       tools/try-decision.mjs photo <checklist.json> <photo> [--dry]");
   process.exit(1);
 }
 if (!dry && !KEY) { console.error("Set GEMINI_API_KEY in .env"); process.exit(1); }
