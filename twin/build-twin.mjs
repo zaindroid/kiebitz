@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+// Kiebitz twin view: a figure.json -> one HTML file that shows ONLY the 3D model.
+// No title, toolbar, command box, step bar, developer panel or footer.
+// The host app drives it (iframe + postMessage, or window.figure in the same page).
+//
+// It reuses figure-kit's reader, mesher and runtime unchanged, and adds three tools:
+//   set_marker   {x, y, z?, heading_deg?, label?}   "you are here" dot, in figure coordinates
+//   clear_marker {}
+//   set_hazards  {hazards: [{id, x, y, r, text}]}   set_marker then reports which ones the dot is inside
+//
+// Usage:  node build-twin.mjs <figure.json> <out.html> [--kit <path to figure-kit>] [--labels off]
+// Zero dependencies. Node 18+.
+
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const args = process.argv.slice(2);
+const flag = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : fallback; };
+const kit = resolve(flag("--kit", "./vendor/figure-kit"));
+const labels = flag("--labels", "on") !== "off";
+const [input, output] = args;
+if (!input || !output) { console.error("Usage: node build-twin.mjs <figure.json> <out.html> [--kit <path>] [--labels off]"); process.exit(1); }
+
+const src = (name) => readFileSync(resolve(kit, "src", name), "utf8");
+const { normalize } = await import(pathToFileURL(resolve(kit, "src", "spec.mjs")).href);
+
+const result = normalize(JSON.parse(readFileSync(input, "utf8")));
+if (!result.ok || !result.figure) {
+  console.error("The figure has errors:");
+  for (const message of result.errors) console.error("  " + message);
+  process.exit(1);
+}
+const fig = result.figure;
+
+const strip = (source) => source.replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|class)\b)/gm, "");
+const scoped = (file, names) => `const { ${names} } = (() => {\n${strip(src(file))}\nreturn { ${names} };\n})();`;
+const LS = String.fromCharCode(0x2028), PS = String.fromCharCode(0x2029);
+const embed = (value) => JSON.stringify(value).replace(/</g, "\\u003c").split(LS).join("\\u2028").split(PS).join("\\u2029");
+const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+// Runs inside the same scope as the kit's runtime, after it. Adds the marker, hazards and host notifications.
+const additions = String.raw`
+// ---- Kiebitz additions ----
+const ov = { at: null, heading: null, hazards: [], el: document.createElement("div") };
+ov.el.className = "ov-marker";
+ov.el.innerHTML = '<span class="ov-cone"></span><span class="ov-dot"></span><span class="ov-label"></span>';
+ov.el.style.visibility = "hidden";
+tagLayer.appendChild(ov.el);
+
+function ovPlace() {
+  const p = ov.at ? project(toView(ov.at)) : null;
+  if (!p) { ov.el.style.visibility = "hidden"; return; }
+  ov.el.style.visibility = "visible";
+  ov.el.style.transform = "translate(" + p[0].toFixed(1) + "px," + p[1].toFixed(1) + "px)";
+  const cone = ov.el.firstChild;
+  if (ov.heading == null) { cone.style.display = "none"; return; }
+  const h = ov.heading * DEG, reach = RADIUS * 0.08;
+  const q = project(toView([ov.at[0] + Math.sin(h) * reach, ov.at[1] - Math.cos(h) * reach, ov.at[2]]));
+  if (!q) { cone.style.display = "none"; return; }
+  cone.style.display = "";
+  cone.style.transform = "rotate(" + (Math.atan2(q[1] - p[1], q[0] - p[0]) / DEG + 90).toFixed(1) + "deg)";
+}
+const ovPlaceTags = placeTags;
+placeTags = function () { ovPlaceTags(); ovPlace(); };
+
+const ovNear = () => !ov.at ? [] : ov.hazards
+  .map((z) => ({ id: z.id, text: z.text, distance: +Math.hypot(ov.at[0] - z.x, ov.at[1] - z.y).toFixed(2), r: z.r }))
+  .filter((z) => z.distance <= z.r).map(({ r, ...z }) => z);
+
+const ovCall = call;
+call = function (name, args) {
+  args = args && typeof args === "object" ? args : {};
+  if (name === "set_marker") {
+    const x = Number(args.x), y = Number(args.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return { ok: false, error: "set_marker needs numbers x and y in figure coordinates." };
+    ov.at = [x, y, Number.isFinite(Number(args.z)) ? Number(args.z) : 0];
+    ov.heading = Number.isFinite(Number(args.heading_deg)) ? Number(args.heading_deg) : null;
+    ov.el.lastChild.textContent = String(args.label ?? "").slice(0, 40);
+    dirty = true;
+    return { ok: true, marker: { x, y, z: ov.at[2], heading_deg: ov.heading }, near: ovNear(), state: state() };
+  }
+  if (name === "clear_marker") { ov.at = null; dirty = true; return { ok: true, state: state() }; }
+  if (name === "set_hazards") {
+    const list = Array.isArray(args.hazards) ? args.hazards : [];
+    ov.hazards = list.map((z, i) => ({ id: String(z.id ?? i + 1), x: Number(z.x), y: Number(z.y), r: Number(z.r) || 1, text: String(z.text ?? "") }))
+      .filter((z) => Number.isFinite(z.x) && Number.isFinite(z.y));
+    return { ok: true, hazards: ov.hazards.length, near: ovNear() };
+  }
+  // In the app, picking a part must not throw the rest of the model out of view: stay put unless asked to fly.
+  if (name === "highlight_part" && args.fly === undefined) args = { ...args, fly: false };
+  if (name === "frame_all") { const c = now(); fly(fit([LO, HI], c.az, c.el)); return { ok: true, state: state() }; }
+  if (name === "frame") {
+    const boxes = (Array.isArray(args.parts) ? args.parts : []).map((id) => FIG.parts[partIndex.get(String(id))]).filter(Boolean).map((part) => boxView(part.bb));
+    if (args.marker !== false && ov.at) { const m = toView(ov.at); boxes.push([m, m]); }
+    const c = now();
+    if (!boxes.length) { fly(fit([LO, HI], c.az, c.el)); return { ok: true, state: state() }; }
+    const pad = RADIUS * 0.1;
+    const lo = [0, 1, 2].map((k) => Math.min(...boxes.map((b) => b[0][k])) - pad), hi = [0, 1, 2].map((k) => Math.max(...boxes.map((b) => b[1][k])) + pad);
+    fly(fit([lo, hi], c.az, c.el, 1.25));
+    return { ok: true, state: state() };
+  }
+  return ovCall(name, args);
+};
+TOOLS.push(
+  { name: "set_marker", description: "Show a 'you are here' dot at x, y (figure coordinates). heading_deg is clockwise from north (the back). Returns the hazards the dot is inside.", parameters: { type: "object", properties: { x: { type: "number" }, y: { type: "number" }, z: { type: "number" }, heading_deg: { type: "number" }, label: { type: "string" } }, required: ["x", "y"] } },
+  { name: "clear_marker", description: "Hide the 'you are here' dot.", parameters: { type: "object", properties: {} } },
+  { name: "set_hazards", description: "Set circular hazard zones. Each is {id, x, y, r, text}.", parameters: { type: "object", properties: { hazards: { type: "array", items: { type: "object" } } }, required: ["hazards"] } },
+  { name: "frame_all", description: "Bring the whole model back into view, keeping the current angle.", parameters: { type: "object", properties: {} } },
+  { name: "frame", description: "Zoom so the listed parts, and the marker unless marker is false, all fit in view.", parameters: { type: "object", properties: { parts: { type: "array", items: { type: "string" } }, marker: { type: "boolean" } } } },
+);
+window.figure.call = call;
+window.figure.tools = toOpenAI(TOOLS);
+window.figure.toolsAnthropic = toAnthropic(TOOLS);
+
+// tell the host page whenever the picked part or the step changes
+const ovRefresh = refresh;
+refresh = function (say) {
+  ovRefresh(say);
+  if (window.parent !== window) window.parent.postMessage({ type: "figure.state", state: state() }, window.location.origin === "null" ? "*" : window.location.origin);
+};
+${labels ? "" : "setLabels(false);"}
+`;
+
+const css = src("style.css") + `
+html,body{height:100%;margin:0;background:transparent;overflow:hidden}
+.fk-stage{display:block;height:100%}
+.fk-view{height:100%;min-height:0;border:0;border-radius:0;background:var(--ov-bg,#f3f3ef)}
+.fk-steps,.ov-stubs{display:none!important}
+.ov-marker{position:absolute;left:0;top:0;width:0;height:0;will-change:transform;z-index:2}
+.ov-dot{position:absolute;left:-8px;top:-8px;width:16px;height:16px;border-radius:50%;background:#1c6dd0;border:3px solid #fff;box-shadow:0 0 0 2px rgba(28,109,208,.35),0 0 0 9px rgba(28,109,208,.14)}
+.ov-cone{position:absolute;left:-13px;top:-34px;width:0;height:0;border-left:13px solid transparent;border-right:13px solid transparent;border-bottom:30px solid rgba(28,109,208,.38);transform-origin:13px 34px}
+.ov-label{position:absolute;left:14px;top:-10px;white-space:nowrap;font:600 12px var(--fk-sans);color:#1c6dd0;paint-order:stroke;text-shadow:0 0 3px #fff,0 0 3px #fff}
+.ov-label:empty{display:none}
+`;
+
+const script = [scoped("mesh.mjs", "meshOf, rayHit"), scoped("tools.mjs", "toolList, toOpenAI, toAnthropic"), src("runtime.js"), additions].join("\n");
+
+// The kit's runtime looks these elements up, so they exist but are never shown.
+const stubs = `<div class="ov-stubs" hidden><span data-name></span><span data-role></span><span data-readout></span><span data-status></span><div class="fk-tools"></div><form class="fk-ask"><input type="text"><span data-reply></span><button type="button" data-mic></button></form></div>`;
+const steps = `<div class="fk-steps" hidden><button type="button" data-step-prev></button><div><span data-step-count></span><span data-step-title></span><div data-step-text></div></div><button type="button" data-step-next></button><div data-step-dots></div></div>`;
+
+const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(fig.title)}</title>
+<style>${css}</style>
+</head>
+<body>
+<div class="fk-stage" tabindex="0" role="group" aria-label="${esc(fig.title)}: 3D model with ${fig.parts.length} labelled parts.">
+<div class="fk-view"><canvas aria-hidden="true"></canvas><svg class="fk-flows" aria-hidden="true"></svg><div class="fk-tags" aria-hidden="true"></div><div class="fk-plan"></div>${steps}</div>
+${stubs}
+</div>
+<script>window.__FIGURE__=${embed(fig)};</script>
+<script>(() => {
+${script}
+})();</script>
+</body>
+</html>
+`;
+writeFileSync(output, html);
+console.log(`Built ${output}: ${fig.parts.length} parts, ${(html.length / 1024).toFixed(0)} KB, labels ${labels ? "on" : "off"}.`);
