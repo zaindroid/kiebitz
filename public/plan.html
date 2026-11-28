@@ -35,6 +35,24 @@
     </div>
     <div class="note" id="scan-note" aria-live="polite"></div>
   </section>
+  <section class="step" id="trace" hidden>
+    <h2>Or walk the rooms with the camera</h2>
+    <p class="note">Aim the cross at a corner of the floor and mark it. Go round the room, close it, and go on to the next one.</p>
+    <div class="row"><button class="btn act" id="trace-start" type="button">Start walking the rooms</button></div>
+    <div class="note" id="trace-note" aria-live="polite"></div>
+    <div class="ar" id="ar" hidden>
+      <div class="cross" aria-hidden="true"></div>
+      <div class="ar-bar">
+        <div class="note" id="ar-note" aria-live="polite"></div>
+        <input id="ar-name" type="text" maxlength="40" placeholder="Name of this room" autocomplete="off" aria-label="Name of this room">
+        <div class="row">
+          <button class="btn act" id="ar-corner" type="button">Mark this corner</button>
+          <button class="btn ghost act" id="ar-close" type="button">Close the room</button>
+          <button class="btn ghost act" id="ar-done" type="button">Finish</button>
+        </div>
+      </div>
+    </div>
+  </section>
   <section class="step" id="mark" hidden>
     <h2>2. Mark the four corners of the outer walls</h2>
     <p class="note" id="mark-note">Drag the four dots onto the corners.</p>

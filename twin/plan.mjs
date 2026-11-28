@@ -299,19 +299,36 @@ const LOOKS = ["blue", "green", "yellow", "red", "metal", "light"];
  * the plan is in reality; `labels` are names read off the plan, each with a point in the flat picture
  * ({name, x, y} with x and y from 0 to 1), and a room takes the name whose point lies inside it.
  */
-export function planFigure({ width, height, rooms, widthMetres = 10, labels = [], title = "Floor plan" }) {
+export function planFigure({ width, height, rooms, widthMetres = 10, labels = [], names = [], title = "Floor plan" }) {
   if (!rooms.length) throw Object.assign(new Error("No rooms were found in this plan."), { status: 422, plain: true });
   const k = widthMetres / width, r2 = (v) => +(v * k).toFixed(2);
   const used = new Set();
   const parts = rooms.map((poly, i) => {
     const label = labels.find((l) => !used.has(l) && inside([l.x * width, l.y * height], poly));
     if (label) used.add(label);
-    const name = String(label?.name || `Room ${i + 1}`).replace(/[<>]/g, "").slice(0, 40), c = centre(poly);
+    const name = String(names[i] || label?.name || `Room ${i + 1}`).replace(/[<>]/g, "").slice(0, 40), c = centre(poly);
     return { id: `room-${i + 1}`, name, size: `${(area(poly) * k * k).toFixed(1)} m2`, role: `${(area(poly) * k * k).toFixed(1)} m2`, labelAt: { x: r2(c[0]), y: r2(c[1]), z: 0.45 },
       solids: [{ shape: "prism", points: poly.map(([x, y]) => [r2(x), r2(y)]), z: 0.1, h: 0.3, look: LOOKS[i % LOOKS.length] }] };
   });
   parts.unshift({ id: "base", name: "Plan", role: "The outline of the plan.", ghost: true, solids: [{ shape: "box", x: 0, y: 0, z: 0, w: r2(width), d: r2(height), h: 0.1, look: "base" }] });
   return { title, units: "m", parts };
+}
+
+/**
+ * Rooms whose corners were marked one by one on the floor, in metres (walking them with the camera):
+ * [{name, points: [[x, y], ...]}] -> a figure. The rooms are moved so the plan starts at its own corner.
+ */
+export function tracedFigure(rooms, { title = "Traced plan", margin = 0.5 } = {}) {
+  const fail = (message) => Object.assign(new Error(message), { status: 400, plain: true });
+  const list = (Array.isArray(rooms) ? rooms : []).slice(0, 30).map((r) => ({ name: typeof r?.name === "string" ? r.name.trim() : "", points: Array.isArray(r?.points) ? r.points.slice(0, 60) : [] }))
+    .filter((r) => r.points.length >= 3 && r.points.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])));
+  if (!list.length) throw fail("A traced plan needs at least one room with three corners.");
+  const xs = list.flatMap((r) => r.points.map((p) => p[0])), ys = list.flatMap((r) => r.points.map((p) => p[1]));
+  const x0 = Math.min(...xs) - margin, y0 = Math.min(...ys) - margin, width = Math.max(...xs) - x0 + margin, height = Math.max(...ys) - y0 + margin;
+  if (width > 200 || height > 200) throw fail("The traced rooms are further apart than a house is wide.");
+  const moved = list.map((r) => r.points.map(([x, y]) => [x - x0, y - y0])).filter((poly) => area(poly) >= 0.5);
+  if (!moved.length) throw fail("The traced rooms are too small.");
+  return planFigure({ width, height, rooms: moved, widthMetres: width, names: list.map((r) => r.name), title });
 }
 
 /** Where a point of the flat picture (0 to 1) lies in the figure, and in which room. */

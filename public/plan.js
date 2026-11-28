@@ -3,6 +3,7 @@
 import { $, el, api } from "./dom.js";
 import { warp, flatSize, homography } from "/lib/plan.mjs";
 import { mountTwin } from "./twin.js";
+import { can, followCamera } from "./locate.js";
 
 const visit = new URLSearchParams(location.search).get("visit") || "";
 const stage = $("stage"), pen = stage.getContext("2d");
@@ -88,6 +89,31 @@ async function takeScan(blob) {
   } catch (error) { $("scan-note").textContent = error.message; }
 }
 
+// ---- walking the rooms with the camera: the corners of each floor are marked one by one ----
+async function trace() {
+  const rooms = [];
+  let corners = [], session = null;
+  const tell = () => { $("ar-note").textContent = `${rooms.length} ${rooms.length === 1 ? "room" : "rooms"} closed. This room: ${corners.length} ${corners.length === 1 ? "corner" : "corners"}.`; };
+  const finish = async () => {
+    session?.stop();
+    $("ar").hidden = true;
+    if (!rooms.length) { $("trace-note").textContent = "No room was closed."; return; }
+    try {
+      const made = await api(`/api/visits/${encodeURIComponent(visit)}/plan/trace`, { method: "POST", json: { rooms } });
+      $("trace-note").textContent = `${made.rooms.length} rooms: ${made.rooms.map((r) => `${r.name} (${r.size})`).join(", ")}.`;
+      await show();
+    } catch (error) { $("trace-note").textContent = error.message; }
+  };
+  $("ar-corner").onclick = () => { const point = session?.floorPoint(); if (!point) { $("ar-note").textContent = "The floor is not found yet. Move the phone a little and aim at the floor."; return; } corners.push([point.x, point.y]); tell(); };
+  $("ar-close").onclick = () => { if (corners.length < 3) { $("ar-note").textContent = "A room needs at least three corners."; return; } rooms.push({ name: $("ar-name").value.trim(), points: corners }); corners = []; $("ar-name").value = ""; tell(); };
+  $("ar-done").onclick = finish;
+  try {
+    $("ar").hidden = false;
+    session = await followCamera({ x: 0, y: 0, heading: 0 }, () => {}, { overlay: $("ar"), onEnd: () => { $("ar").hidden = true; } });
+    tell();
+  } catch (error) { $("ar").hidden = true; $("trace-note").textContent = error.message || "The camera could not be started."; }
+}
+
 // ---- room names ----
 async function names() {
   let plan;
@@ -109,6 +135,8 @@ $("sample").addEventListener("click", async () => { try { take(await (await fetc
 $("make").addEventListener("click", make);
 $("scan-file").addEventListener("change", () => { if ($("scan-file").files[0]) takeScan($("scan-file").files[0]); });
 $("scan-sample").addEventListener("click", async () => { try { takeScan(await (await fetch("/api/samples/scan.obj")).blob()); } catch { $("scan-note").textContent = "The sample scan could not be loaded."; } });
+$("trace-start").addEventListener("click", trace);
+can.camera().then((ok) => { $("trace").hidden = !ok; }); // only on a phone whose browser can track with its camera
 $("back").href = `index.html?visit=${encodeURIComponent(visit)}`;
 (async () => {
   try { const { visits } = await api("/api/visits"); $("name").textContent = visits.find((v) => v.id === visit)?.name || "Unknown visit"; } catch { /* the name is only a label */ }

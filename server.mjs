@@ -14,7 +14,7 @@ import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingRe
 import { sniff } from "./core/uploads.mjs";
 import { createLinks, createVerifier } from "./core/homeowner.mjs";
 import { createHash } from "node:crypto";
-import { svgPolygons, findRooms, planFigure } from "./twin/plan.mjs";
+import { svgPolygons, findRooms, planFigure, tracedFigure } from "./twin/plan.mjs";
 import { buildTwin } from "./twin/build-twin.mjs";
 import { planPins, suggestCorners } from "./core/pins.mjs";
 import { nodeVectoriser } from "./core/vector.mjs";
@@ -289,6 +289,14 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       store.update(id, { plan: { figure, manual: {}, source: "scan", info, at: new Date().toISOString() } });
       positions.clear(id);
       send(res, 201, { ...info, rooms: figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })) });
+    }],
+    // rooms traced corner by corner with the phone's camera: {rooms: [{name, points}]} in metres
+    ["POST", /^\/api\/visits\/([a-z0-9-]+)\/plan\/trace$/, async (req, res, [id]) => {
+      const visit = store.get(id), json = await readJson(req, 64 * 1024);
+      const figure = tracedFigure(json.rooms, { title: visit.name });
+      store.update(id, { plan: { figure, manual: {}, source: "trace", at: new Date().toISOString() } });
+      positions.clear(id);
+      send(res, 201, { rooms: figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })) });
     }],
     // a room's name: a scan has none, and the pins are placed by them ("Hall", "Boiler room", "Stairs")
     ["POST", /^\/api\/visits\/([a-z0-9-]+)\/plan\/room$/, async (req, res, [id]) => {

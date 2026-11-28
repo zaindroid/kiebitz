@@ -1,12 +1,14 @@
 // "Where you are": the map of the house with the person on it, in the installer's view.
-// A tap on the map says "I am here". The sample walk shows the moving dot without a device.
+// A tap on the map says "I am here"; a second one says which way you face; from there the phone can
+// follow you, with its camera or by counting steps. The sample walk shows the moving dot without a device.
 import { el, api } from "./dom.js";
 import { mountMap, whereText } from "./map.js";
-import { walkSteps } from "./pose.js";
+import { walkSteps, headingBetween } from "./pose.js";
+import { can, followSteps, followCamera } from "./locate.js";
 
 /**
  * Puts the map into `box` if the visit has a plan. Returns null without one, else
- * {onPosition(position), refresh(), stop()}. `send(position)` posts a position and may throw when offline.
+ * {onPosition(position), refresh(), stop()}.
  */
 export async function mountWhere(box, visitId) {
   box.replaceChildren();
@@ -15,27 +17,46 @@ export async function mountWhere(box, visitId) {
   try { plan = await api(`/api/visits/${encodeURIComponent(visitId)}/plan`); } catch { return null; }
   if (!plan.has) return null;
 
-  const status = el("div", { class: "note", "aria-live": "polite" }), holder = el("div", { class: "map-box" }), tools = el("div", { class: "row" });
+  const status = el("div", { class: "note", "aria-live": "polite" }), holder = el("div", { class: "map-box" }), tools = el("div", { class: "row" }), hint = el("div", { class: "note" });
   const say = (text) => { status.textContent = text; };
-  let walking = null;
+  const last = plan.position?.last;
+  const start = { x: last?.x ?? null, y: last?.y ?? null, heading: last?.heading_deg ?? 0 };
+  let walking = null, following = null, askFacing = false;
+
   const send = async (position) => {
     try { return await api(`/api/visits/${encodeURIComponent(visitId)}/position`, { method: "POST", json: position }); }
-    catch (error) { if (!(error instanceof TypeError)) say(error.message); return null; }
+    catch (error) { if (!(error instanceof TypeError)) say(error.message); return null; } // offline: the dot just does not move for the others
   };
-  const map = mountMap(holder, plan.outline, { onTap: (place) => { stopWalk(); send({ ...place, source: "tap" }); } });
+  const map = mountMap(holder, plan.outline, { onTap: (place) => {
+    if (following) return; // while the phone is followed, the map is not a button
+    stopWalk();
+    if (askFacing && start.x != null) { // the second tap: which way you face
+      askFacing = false;
+      start.heading = headingBetween(start, place);
+      send({ x: start.x, y: start.y, heading_deg: start.heading, source: "tap" });
+      hint.textContent = "Start set. Now the phone can follow you.";
+    } else {
+      start.x = place.x; start.y = place.y;
+      send({ ...place, heading_deg: start.heading, source: "tap" });
+      hint.textContent = "To be followed, also say which way you face.";
+    }
+    buttons();
+  } });
   map.setPins(plan.pins);
-  map.setPosition(plan.position?.last, plan.position?.trail);
-  say(whereText(plan.position?.last) || "Tap the map where you are standing.");
+  map.setPosition(last, plan.position?.trail);
+  say(whereText(last) || "Tap the map where you are standing.");
 
-  function stopWalk() { if (walking) { clearTimeout(walking.timer); walking = null; walkButton.textContent = "Play sample walk"; } }
+  // ---- the sample walk ----
+  function stopWalk() { if (walking) { clearTimeout(walking.timer); walking = null; buttons(); } }
   async function playWalk() {
     if (walking) return stopWalk();
+    stopFollowing();
     let sample;
     try { sample = await api("/api/samples/walk"); } catch { sample = null; }
     if (!sample?.waypoints?.length) { say("There is no sample walk on this server."); return; }
     const steps = walkSteps(sample.waypoints, plan.outline, { speed: sample.speed || 0.9, hz: 4 });
     const run = (walking = { timer: 0 });
-    walkButton.textContent = "Stop the walk";
+    buttons();
     let i = 0;
     const next = async () => {
       if (walking !== run) return;
@@ -46,16 +67,41 @@ export async function mountWhere(box, visitId) {
     };
     next();
   }
-  const walkButton = el("button", { class: "btn ghost act", type: "button", onclick: playWalk, text: "Play sample walk" });
-  tools.append(walkButton, el("button", { class: "btn ghost act", type: "button", text: "Hide me", onclick: () => { stopWalk(); send({ clear: true }); } }));
-  box.replaceChildren(el("h2", { class: "part", text: "Where you are" }), holder, status, tools);
+
+  // ---- being followed ----
+  function stopFollowing() { if (following) { following.stop(); following = null; buttons(); } }
+  async function follow(kind) {
+    stopWalk(); stopFollowing();
+    try {
+      const report = (position) => { map.setPosition({ ...position, room: null }); send(position); };
+      following = kind === "camera" ? await followCamera(start, report, { overlay: box, onEnd: () => { following = null; buttons(); } }) : await followSteps(start, plan.outline, report);
+      hint.textContent = kind === "camera" ? "Following you with the camera. Hold the phone up as you walk." : "Following you by your steps. Hold the phone in front of you, pointing where you walk.";
+    } catch (error) { following = null; hint.textContent = error.message || "The phone could not be followed."; }
+    buttons();
+  }
+
+  let cameraOk = false;
+  can.camera().then((ok) => { cameraOk = ok; buttons(); });
+  function buttons() {
+    const button = (text, onclick, more = {}) => el("button", { class: "btn ghost act", type: "button", onclick, text, ...more });
+    const ready = start.x != null;
+    tools.replaceChildren(
+      following ? button("Stop following", stopFollowing) : null,
+      !following && ready ? button(askFacing ? "Now tap where you are looking" : "Set which way I face", () => { askFacing = !askFacing; hint.textContent = askFacing ? "Tap a spot on the map in the direction you are facing." : ""; buttons(); }) : null,
+      !following && ready && cameraOk ? button("Follow me with the camera", () => follow("camera")) : null,
+      !following && ready && can.steps() ? button("Follow me by my steps", () => follow("steps")) : null,
+      !following ? button(walking ? "Stop the walk" : "Play sample walk", playWalk) : null,
+      !following ? button("Hide me", () => { stopWalk(); start.x = start.y = null; send({ clear: true }); buttons(); }) : null);
+  }
+  buttons();
+  box.replaceChildren(el("h2", { class: "part", text: "Where you are" }), holder, status, hint, tools);
   box.hidden = false;
   map.redraw();
 
   return {
-    plan, map, tools, say, send, stopWalk,
+    plan, map,
     onPosition(position) { map.setPosition(position); say(whereText(position) || "Tap the map where you are standing."); },
     async refresh() { try { const next = await api(`/api/visits/${encodeURIComponent(visitId)}/plan`); if (next.has) map.setPins(next.pins); } catch { /* keeps the old pins */ } },
-    stop() { stopWalk(); map.stop(); },
+    stop() { stopWalk(); stopFollowing(); map.stop(); },
   };
 }

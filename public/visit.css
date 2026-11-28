@@ -56,3 +56,4 @@ label.btn.act:focus-within{outline:2px solid var(--pick);outline-offset:2px}
 .map-box{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#f3f3ef}
 .map{display:block;touch-action:manipulation;cursor:crosshair}
 .where .note{margin:8px 0 2px;min-height:1.2em}
+.where .row{margin-bottom:6px}

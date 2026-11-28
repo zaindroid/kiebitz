@@ -100,3 +100,22 @@ test("the sample walk stays inside the sample plan and visits its rooms", () => 
   assert.ok(walk.waypoints.length >= 10 && walk.waypoints.every((w) => w.u > 0 && w.u < 1 && w.v > 0 && w.v < 1));
   assert.ok(walkSteps(walk.waypoints, { width: 10, depth: 6.7 }, { speed: walk.speed, hz: 4 }).length > 60);
 });
+
+test("rooms traced corner by corner become a plan in metres, wherever tracking happened to start", async () => {
+  const { tracedFigure } = await import("../twin/plan.mjs");
+  const figure = tracedFigure([{ name: "Hall", points: [[-3, -2], [1, -2], [1, 1], [-3, 1]] }, { name: "", points: [[1, -2], [4, -2], [4, 1], [1, 1]] }, { name: "bad", points: [[0, 0], [1, 1]] }]);
+  assert.deepEqual(figure.parts.map((p) => [p.id, p.name, p.role]), [["base", "Plan", "The outline of the plan."], ["room-1", "Hall", "12.0 m2"], ["room-2", "Room 2", "9.0 m2"]]);
+  assert.deepEqual(figure.parts[1].solids[0].points, [[0.5, 0.5], [4.5, 0.5], [4.5, 3.5], [0.5, 3.5]]);
+  assert.throws(() => tracedFigure([{ points: [[0, 0], [1, 0]] }]), /at least one room/);
+  assert.throws(() => tracedFigure([{ points: [[0, 0], [900, 0], [900, 5]] }]), /further apart/);
+  const t = await startApp();
+  try {
+    const { data: { id } } = await t.call("/api/visits", { method: "POST", json: {} });
+    const made = await t.call(`/api/visits/${id}/plan/trace`, { method: "POST", json: { rooms: [{ name: "Stairs", points: [[0, 0], [2, 0], [2, 3], [0, 3]] }] } });
+    assert.deepEqual([made.status, made.data.rooms], [201, [{ id: "room-1", name: "Stairs", size: "6.0 m2" }]]);
+    await t.call(`/api/visits/${id}`);
+    const plan = (await t.call(`/api/visits/${id}/plan`)).data;
+    assert.deepEqual([plan.source, plan.outline.width, plan.outline.rooms[0].name], ["trace", 3, "Stairs"]);
+    assert.equal((await t.call(`/api/visits/${id}/plan/trace`, { method: "POST", json: { rooms: "no" } })).status, 400);
+  } finally { await t.close(); }
+});
