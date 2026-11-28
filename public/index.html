@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Kiebitz</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Kiebitz</div>
+  <label class="pick">Visit <select id="visit"></select></label>
+  <span class="timing" id="timing"></span>
+</header>
+<section class="verdict" id="verdict" aria-live="polite"></section>
+<main class="cols">
+  <div class="checklist" id="checklist"></div>
+  <aside class="talk">
+    <h2>Conversation</h2>
+    <div class="lines" id="lines"></div>
+  </aside>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

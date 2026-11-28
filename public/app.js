@@ -1,0 +1,148 @@
+// The checklist page. Everything is built with DOM calls and textContent, never innerHTML,
+// so text from a transcript or a model cannot inject markup.
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+function el(tag, props, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") node.className = v; else if (k === "text") node.textContent = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v); else node.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) node.append(kid);
+  return node;
+}
+const clean = (text) => String(text ?? "").replace(/<[^>]+>|\*\*/g, "").replace(/\s+/g, " ").trim();
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+const STATE = { filled: ["ok", "Filled"], missing: ["miss", "Missing"], unclear: ["warn", "Unclear"] };
+
+let lineNodes = new Map(); // timeSeconds -> transcript row
+
+function showLine(seconds) {
+  const row = lineNodes.get(seconds);
+  if (!row) return;
+  document.querySelectorAll(".line.focus").forEach((n) => n.classList.remove("focus"));
+  row.classList.add("focus");
+  row.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+function jumpTo(id) {
+  const node = document.querySelector(`[data-task="${CSS.escape(id)}"]`);
+  if (!node) return;
+  node.scrollIntoView({ block: "center", behavior: "smooth" });
+  node.classList.remove("flash"); void node.offsetWidth; node.classList.add("flash");
+}
+
+function quote(e, kind) {
+  return el("button", { class: `quote${kind ? " " + kind : ""}${e.sure === false ? " weak" : ""}`, type: "button", title: "Show in the conversation", onclick: () => showLine(e.timeSeconds) },
+    el("span", { class: "when", text: clock(e.timeSeconds) }), `${e.speaker}: ${e.text}`);
+}
+function evidence(task) {
+  const out = [];
+  for (const e of task.evidence || []) out.push(quote(e));
+  if (task.state === "filled" && task.weakEvidence) out.push(el("div", { class: "note", text: "Read from the conversation as a whole. No single line states it." }));
+  for (const x of task.other || []) {
+    out.push(el("div", { class: "note", text: x.when === "earlier" ? `Earlier it was "${x.valueLabel}":` : `Later this was also said, "${x.valueLabel}":` }));
+    for (const e of x.evidence || []) out.push(quote(e, x.when === "earlier" ? "old" : "weak"));
+  }
+  return out;
+}
+function badge(task) {
+  const [cls, word] = STATE[task.state] || ["quiet", task.state];
+  return el("span", { class: `badge ${task.other && task.state === "filled" ? "warn" : cls}`, text: task.other && task.state === "filled" ? "Please confirm" : word });
+}
+
+function renderItem(item, data) {
+  const tasks = data.result.tasks;
+  if (data.result.hiddenItems.includes(item.id)) return null;
+  switch (item.type) {
+    case "Title": return el("div", { class: "heading", text: clean(item.title) });
+    case "Description": return el("div", { class: "item" }, el("div", { class: "item-title", text: clean(item.title) }), el("div", { class: "note", text: clean(item.description) }));
+    case "Radio": {
+      const t = tasks[item.id];
+      const maybe = new Set((t.candidates || []).map((c) => c.value));
+      return el("div", { class: "item", "data-task": item.id },
+        el("div", { class: "item-head" }, el("span", { class: "item-title", text: clean(item.title) }), badge(t), el("span", { class: "conf", text: t.confidence.toFixed(2) })),
+        el("div", { class: "options" }, item.parts.map((p) => el("span", { class: `opt${t.state === "filled" && t.value === p.id ? " on" : maybe.has(p.id) ? " maybe" : ""}`, text: p.text }))),
+        t.state === "unclear" && t.candidates ? el("div", { class: "note", text: "No option fits clearly. Closest: " + t.candidates.map((c) => `${c.valueLabel} (${c.p.toFixed(2)})`).join(", ") + "." }) : null,
+        evidence(t));
+    }
+    case "Checkbox": {
+      if (/photo quality/i.test(item.title)) return el("div", { class: "item" }, el("div", { class: "item-title", text: clean(item.title) }), el("div", { class: "note", text: "Checked on every photo as it comes in." }));
+      return el("div", { class: "item" }, el("div", { class: "item-title", text: clean(item.title) }),
+        item.parts.map((p) => {
+          const t = tasks[p.id];
+          const word = t.state === "filled" ? (t.value === "yes" ? "Yes" : "No") : t.state === "missing" ? "Not mentioned" : "Unclear";
+          const cls = t.state === "filled" ? (t.value === "yes" ? "ok" : "quiet") : t.state === "missing" ? "quiet" : "warn";
+          return el("div", { class: "part", "data-task": p.id }, el("span", { text: p.text }), el("span", { class: `badge ${cls}`, text: word }), el("span", { class: "conf", text: t.confidence.toFixed(2) }), evidence(t));
+        }));
+    }
+    case "Freetext": return el("div", { class: "item" }, el("div", { class: "item-head" }, el("span", { class: "item-title", text: clean(item.title) }), el("span", { class: "badge quiet", text: item.required ? "Text, required" : "Text" })), el("div", { class: "note", text: "Not filled yet." }));
+    case "Image": return el("div", { class: "item" }, el("div", { class: "item-title", text: clean(item.title) }),
+      el("div", { class: "slots" }, item.parts.map((p) => el("div", { class: "slot" }, el("b", { text: clean(p.title) || clean(item.title) }), p.required ? "No photo yet. Required." : "No photo yet."))));
+    case "Signature": return el("div", { class: "item" }, el("div", { class: "note", text: `${clean(item.title)}: signed by a person on the device, never filled in automatically.` }));
+    default: return null;
+  }
+}
+
+function renderVerdict(data) {
+  const v = data.result.verdict, box = $("verdict");
+  box.replaceChildren();
+  box.dataset.state = v.ready ? "ready" : "blocked";
+  box.append(el("h2", { text: v.ready ? "Nothing in the conversation would bring you back." : `${v.blockers.length} thing${v.blockers.length === 1 ? "" : "s"} would bring you back.` }));
+  if (v.blockers.length) box.append(el("ul", null, v.blockers.map((b) => el("li", null, el("button", { class: "link", type: "button", onclick: () => jumpTo(b.id), text: b.label }), ` (${b.state === "missing" ? "not mentioned" : "unclear"})`))));
+  if (v.toConfirm.length) box.append(el("div", { class: "sub" }, "Said two ways during the visit, please confirm: ",
+    v.toConfirm.map((c, i) => [i ? "; " : "", el("button", { class: "link", type: "button", onclick: () => jumpTo(c.id), text: `${c.label}: ${c.now}, but ${c.other.map((x) => `${x.when} ${x.valueLabel}`).join(", ")}` })])));
+  box.append(el("div", { class: "rest", text: `Not checked yet: ${v.pending.photos} photo slots and ${v.pending.text} text fields. ${v.pending.signatures} signatures are for a person.` }));
+}
+
+function render(data) {
+  $("timing").textContent = `${data.result.counts.questions} questions, ${data.result.counts.passages} passages, ${data.seconds}s`;
+  renderVerdict(data);
+
+  const used = new Set();
+  for (const t of Object.values(data.result.tasks)) for (const e of [...(t.evidence || []), ...(t.other || []).flatMap((o) => o.evidence || [])]) used.add(e.timeSeconds);
+  lineNodes = new Map();
+  $("lines").replaceChildren(...data.transcript.segments.map((s) => {
+    const row = el("div", { class: `line${used.has(s.timeSeconds) ? " used" : ""}` }, el("span", { class: "when", text: clock(s.timeSeconds) }), el("span", null, el("span", { class: "who", text: s.speaker + ": " }), s.text));
+    lineNodes.set(s.timeSeconds, row);
+    return row;
+  }));
+
+  const hidden = new Set(data.result.hiddenItems);
+  $("checklist").replaceChildren(...data.template.blocks.map((block, b) => {
+    const head = el("div", { class: "block-head", text: block.name });
+    head.style.background = block.backgroundColor || "#e9ecf1";
+    head.style.color = block.textColor || "#16181d";
+    return el("section", { class: "block" }, head, block.segments.map((segment, s) => {
+      const info = data.result.segments.find((x) => x.key === `${b}.${s}`);
+      const shown = segment.items.filter((i) => !hidden.has(i.id));
+      if (!shown.length) return null;
+      return el("div", { class: "segment" },
+        el("div", { class: "seg-head" }, el("h3", { text: segment.name }), info ? el("span", { class: `badge ${info.ready ? "ok" : "quiet"}`, text: info.ready ? "Ready to sign" : `${info.open.length} open` }) : null),
+        shown.map((item) => renderItem(item, data)));
+    }));
+  }));
+}
+
+async function load(id) {
+  $("verdict").replaceChildren(el("h2", { text: "Reading the visit…" }));
+  $("verdict").dataset.state = "";
+  $("checklist").replaceChildren(); $("lines").replaceChildren(); $("timing").textContent = "";
+  try {
+    const res = await fetch(`/api/visit?id=${encodeURIComponent(id)}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "The visit could not be read.");
+    render(data);
+  } catch (error) {
+    $("verdict").replaceChildren(el("h2", { text: "This visit could not be read." }), el("div", { class: "sub", text: error.message }));
+  }
+}
+
+(async () => {
+  const { visits } = await (await fetch("/api/visits")).json();
+  const select = $("visit");
+  select.replaceChildren(...visits.map((v) => el("option", { value: v.id, text: v.name })));
+  select.addEventListener("change", () => load(select.value));
+  if (visits.length) { select.value = visits.at(-1).id; load(select.value); }
+})();

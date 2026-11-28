@@ -15,6 +15,10 @@ transcript:
 2. Each passage is scored on its own. Later passages win over earlier ones.
 3. For each answer, the line that states it is located. The quote is always an exact line of the transcript.
 
+When the whole conversation names an option, it decides and the passages supply the evidence. When the two
+passes name different options, the item is marked unclear and nothing is picked. A quote is only shown when
+its line scores high enough.
+
 Combining the passes, applying the template's show/hide rules and deciding which segments are ready to sign
 is plain code. The model only scores options; it never writes an answer or a quote. Signature items are
 never filled.
@@ -24,6 +28,8 @@ never filled.
 Node 20.6 or newer. No packages to install.
 
     npm test
+    npm start                       # the web app, on http://localhost:8787
+    node tools/dev-fake.mjs         # the same page with a stand-in model: no key, no network
     node --env-file=.env kiebitz.mjs visit <checklist.json> <transcript.json> --out out/visit.json
 
 Add `--dry` to see how many requests a run will make. Responses are cached in `.cache/`, so a visit is
@@ -47,6 +53,9 @@ Copy `.env.example` to `.env` and fill in the keys. `.env` is never committed.
     core/passages.mjs    transcript -> overlapping passages with timestamps
     core/decide.mjs      Decisions API client with cache and retries
     core/visit.mjs       the three passes and the combining rules
+    server.mjs           web server: /api/visits, /api/visit, static files, security headers
+    public/              the checklist page (verdict, items with quotes, conversation)
     kiebitz.mjs          command line
+    tools/               try-out scripts for single APIs, and a dev server with a stand-in model
     twin/build-twin.mjs  figure.json -> 3D-only page with marker and hazard calls
     test/                npm test
