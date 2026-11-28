@@ -7,6 +7,7 @@
 <title>Kiebitz</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="plan.css">
 </head>
 <body>
 <header class="top">
@@ -17,9 +18,11 @@
   <label class="pick">Speed <select id="speed"><option value="15">15x</option><option value="30" selected>30x</option><option value="60">60x</option><option value="120">120x</option></select></label>
   <span class="clock" id="clock"></span>
   <a class="pick" href="visit.html">Installer view</a>
+  <a class="pick" id="plan-link" href="plan.html">Floor plan</a>
   <span class="timing" id="timing"></span>
 </header>
 <section class="verdict" id="verdict" aria-live="polite"></section>
+<section class="twin" id="twin" hidden></section>
 <main class="cols">
   <div class="checklist" id="checklist"></div>
   <aside class="talk">

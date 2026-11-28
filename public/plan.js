@@ -1,0 +1,87 @@
+// Floor plan to 3D model, in four steps: pick a photo, mark the corners of the outer walls (a vision
+// model suggests them), flatten the photo here in the browser, and let the server trace it into rooms.
+import { $, el, api } from "./dom.js";
+import { warp, flatSize, homography } from "/lib/plan.mjs";
+import { mountTwin } from "./twin.js";
+
+const visit = new URLSearchParams(location.search).get("visit") || "";
+const stage = $("stage"), pen = stage.getContext("2d");
+let photo = null, corners = [], labels = [], grabbed = -1;
+
+// ---- the photo with its four corner dots ----
+function draw() {
+  if (!photo) return;
+  pen.drawImage(photo, 0, 0, stage.width, stage.height);
+  const pts = corners.map(([x, y]) => [x * stage.width, y * stage.height]);
+  pen.lineWidth = 3; pen.strokeStyle = "#1c4fd0"; pen.fillStyle = "rgba(28,79,208,.12)";
+  pen.beginPath(); pts.forEach(([x, y], i) => (i ? pen.lineTo(x, y) : pen.moveTo(x, y))); pen.closePath(); pen.fill(); pen.stroke();
+  pts.forEach(([x, y], i) => {
+    pen.beginPath(); pen.arc(x, y, 13, 0, Math.PI * 2); pen.fillStyle = "#fff"; pen.fill(); pen.lineWidth = 4; pen.strokeStyle = "#1c4fd0"; pen.stroke();
+    pen.fillStyle = "#1c4fd0"; pen.font = "600 13px system-ui, sans-serif"; pen.textAlign = "center"; pen.textBaseline = "middle"; pen.fillText(String(i + 1), x, y);
+  });
+}
+const at = (event) => { const r = stage.getBoundingClientRect(); return [(event.clientX - r.left) / r.width, (event.clientY - r.top) / r.height]; };
+stage.addEventListener("pointerdown", (event) => {
+  const [x, y] = at(event);
+  let best = -1, gap = 0.08; // only a dot that is close is picked up
+  corners.forEach(([cx, cy], i) => { const d = Math.hypot(cx - x, (cy - y) * stage.height / stage.width); if (d < gap) { gap = d; best = i; } });
+  grabbed = best;
+  if (best >= 0) { stage.setPointerCapture(event.pointerId); event.preventDefault(); }
+});
+stage.addEventListener("pointermove", (event) => { if (grabbed < 0) return; const [x, y] = at(event); corners[grabbed] = [Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y))]; draw(); });
+for (const type of ["pointerup", "pointercancel"]) stage.addEventListener(type, () => { grabbed = -1; });
+
+async function take(blob) {
+  $("pick-note").textContent = "Looking for the corners…";
+  try {
+    const found = await api(`/api/visits/${encodeURIComponent(visit)}/plan/photo`, { method: "POST", body: blob, type: blob.type || "application/octet-stream" });
+    const image = new Image();
+    image.src = URL.createObjectURL(blob);
+    await image.decode();
+    photo = image; corners = found.corners; labels = found.labels || [];
+    stage.width = 900; stage.height = Math.round(900 * image.naturalHeight / image.naturalWidth);
+    $("mark").hidden = false;
+    $("mark-note").textContent = found.guessed ? "The dots are a first guess. Drag each one onto a corner of the outer walls, 1 top left, then clockwise." : "Drag the four dots onto the corners of the outer walls, 1 top left, then clockwise.";
+    $("pick-note").textContent = labels.length ? `Read on the plan: ${labels.map((l) => l.name).join(", ")}.` : "";
+    draw();
+    $("mark").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (error) { $("pick-note").textContent = error.message; }
+}
+
+// ---- flatten, send, show ----
+async function make() {
+  if (!photo) return;
+  $("make").disabled = true;
+  $("make-note").textContent = "Flattening the photo…";
+  try {
+    const k = Math.min(1, 1600 / Math.max(photo.naturalWidth, photo.naturalHeight)), w = Math.round(photo.naturalWidth * k), h = Math.round(photo.naturalHeight * k);
+    const full = new OffscreenCanvas(w, h), ctx = full.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(photo, 0, 0, w, h);
+    const quad = corners.map(([x, y]) => [x * w, y * h]), size = flatSize(quad, 1200);
+    const flat = warp(ctx.getImageData(0, 0, w, h), quad, size);
+    const out = new OffscreenCanvas(flat.width, flat.height);
+    out.getContext("2d").putImageData(new ImageData(flat.data, flat.width, flat.height), 0, 0);
+    const blob = await out.convertToBlob({ type: "image/jpeg", quality: 0.9 });
+    // the room names were read in the photo; move their points into the flat picture
+    const toFlat = homography(quad, [[0, 0], [flat.width, 0], [flat.width, flat.height], [0, flat.height]]);
+    const moved = labels.map((l) => { const [x, y] = toFlat(l.x * w, l.y * h); return { name: l.name, x: +(x / flat.width).toFixed(4), y: +(y / flat.height).toFixed(4) }; }).filter((l) => l.x >= 0 && l.x <= 1 && l.y >= 0 && l.y <= 1);
+    $("make-note").textContent = "Tracing the walls and rooms. This takes a moment…";
+    const made = await api(`/api/visits/${encodeURIComponent(visit)}/plan?width=${encodeURIComponent($("width").value)}&labels=${encodeURIComponent(JSON.stringify(moved))}`, { method: "POST", body: blob, type: "image/jpeg" });
+    $("make-note").textContent = `${made.rooms.length} rooms: ${made.rooms.map((r) => `${r.name} (${r.size})`).join(", ")}.`;
+    await show();
+  } catch (error) { $("make-note").textContent = error.message; }
+  $("make").disabled = false;
+}
+async function show() {
+  const shown = await mountTwin($("twin"), visit, (id) => { location.href = `index.html?visit=${encodeURIComponent(visit)}&item=${encodeURIComponent(id)}`; });
+  if (shown) $("twin").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+$("file").addEventListener("change", () => { if ($("file").files[0]) take($("file").files[0]); });
+$("sample").addEventListener("click", async () => { try { take(await (await fetch("/api/samples/plan.jpg")).blob()); } catch { $("pick-note").textContent = "The sample plan could not be loaded."; } });
+$("make").addEventListener("click", make);
+$("back").href = `index.html?visit=${encodeURIComponent(visit)}`;
+(async () => {
+  try { const { visits } = await api("/api/visits"); $("name").textContent = visits.find((v) => v.id === visit)?.name || "Unknown visit"; } catch { /* the name is only a label */ }
+  show();
+})();

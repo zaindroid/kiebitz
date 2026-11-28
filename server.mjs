@@ -13,6 +13,11 @@ import { createSpeaker } from "./core/speak.mjs";
 import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply } from "./core/whatsapp.mjs";
 import { sniff } from "./core/uploads.mjs";
 import { createLinks, createVerifier } from "./core/homeowner.mjs";
+import { createHash } from "node:crypto";
+import { svgPolygons, findRooms, planFigure } from "./twin/plan.mjs";
+import { buildTwin } from "./twin/build-twin.mjs";
+import { planPins, suggestCorners } from "./core/pins.mjs";
+import { nodeVectoriser } from "./core/vector.mjs";
 import { createEngine } from "./core/engine.mjs";
 import { checkUpload, LIMITS } from "./core/uploads.mjs";
 import { flatten } from "./core/checklist.mjs";
@@ -51,7 +56,7 @@ const readJson = async (req, limit = 256 * 1024) => {
   throw fail(400, "The request is not valid JSON.");
 };
 
-export function createApp({ decide, generate = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", verifier = null, publicBase = "", samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
+export function createApp({ decide, generate = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", verifier = null, publicBase = "", vectorise = null, samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" }) {
   const template = JSON.parse(readFileSync(join(dataDir, templateFile), "utf8"));
   const store = createStore({ dir: visitsDir, seedDir: dataDir });
   const items = flatten(template), partIds = new Set(items.filter((i) => i.type === "Image").flatMap((i) => i.parts.map((p) => p.id)));
@@ -210,6 +215,57 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const beat = setInterval(() => res.write(": still here\n\n"), 25000);
       req.on("close", () => { off(); clearInterval(beat); });
     }],
+    // the floor plan: a photo, its four corners, the flattened picture, and the 3D model made from it
+    ["POST", /^\/api\/visits\/([a-z0-9-]+)\/plan\/photo$/, async (req, res, [id]) => {
+      store.get(id);
+      const body = await readBody(req, LIMITS.photo), type = checkUpload(body, "photo");
+      const file = store.writeExtra(id, body, type.ext);
+      store.update(id, { planPhoto: { file, mime: type.mime } });
+      send(res, 201, { file, ...(await suggestCorners({ buf: body, mime: type.mime, generate, info: { visit: id } })) });
+    }],
+    ["POST", /^\/api\/visits\/([a-z0-9-]+)\/plan$/, async (req, res, [id], url) => {
+      store.get(id);
+      if (!vectorise) throw fail(503, "The vector model is not set up on this server.");
+      const body = await readBody(req, LIMITS.photo), type = checkUpload(body, "photo");
+      const widthMetres = Math.min(200, Math.max(1, Number(url.searchParams.get("width")) || 10));
+      let labels = [];
+      try { labels = JSON.parse(url.searchParams.get("labels") || "[]"); } catch { /* no labels */ }
+      labels = (Array.isArray(labels) ? labels : []).filter((l) => typeof l?.name === "string" && Number.isFinite(l.x) && Number.isFinite(l.y)).slice(0, 30).map((l) => ({ name: l.name.slice(0, 40), x: l.x, y: l.y }));
+      const traced = svgPolygons(await vectorise(`data:${type.mime};base64,${body.toString("base64")}`, { visit: id }));
+      const figure = planFigure({ ...traced, rooms: findRooms(traced), widthMetres, labels, title: store.get(id).name });
+      store.update(id, { plan: { figure, manual: {}, at: new Date().toISOString() } });
+      send(res, 201, { rooms: figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })) });
+    }],
+    ["GET", /^\/api\/visits\/([a-z0-9-]+)\/plan$/, async (req, res, [id]) => {
+      const visit = store.get(id);
+      if (!visit.plan) return send(res, 200, { has: false });
+      const { result } = await engine.get(id);
+      send(res, 200, { has: true, rooms: visit.plan.figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })), ...planPins({ figure: visit.plan.figure, result, manual: visit.plan.manual }) });
+    }],
+    ["POST", /^\/api\/visits\/([a-z0-9-]+)\/plan\/pin$/, async (req, res, [id]) => { // a pin placed by hand: {id, x, y} with x and y from 0 to 1 across the plan
+      const visit = store.get(id), json = await readJson(req, 4096);
+      if (!visit.plan) throw fail(404, "This visit has no floor plan yet.");
+      const { result } = await engine.get(id), thing = result.slots?.[json.id] || result.tasks?.[json.id];
+      if (!thing || !Number.isFinite(json.x) || !Number.isFinite(json.y)) throw fail(400, "A pin needs an item of the checklist and a place on the plan.");
+      store.update(id, { plan: { ...visit.plan, manual: { ...visit.plan.manual, [json.id]: { x: json.x, y: json.y } } } });
+      send(res, 200, planPins({ figure: visit.plan.figure, result, manual: store.get(id).plan.manual }));
+    }],
+    ["GET", /^\/api\/visits\/([a-z0-9-]+)\/twin$/, async (req, res, [id]) => {
+      const visit = store.get(id);
+      if (!visit.plan) throw fail(404, "This visit has no floor plan yet.");
+      const { html, scripts } = await buildTwin(visit.plan.figure, { labels: true });
+      // the model page has inline scripts: exactly those two are allowed, by their hashes, and nothing else
+      const allow = scripts.map((code) => `'sha256-${createHash("sha256").update(code).digest("base64")}'`).join(" ");
+      res.writeHead(200, { ...SECURITY, "content-type": TYPES[".html"], "cache-control": "no-store",
+        "content-security-policy": `default-src 'none'; script-src ${allow}; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'` });
+      res.end(html);
+    }],
+    ["GET", /^\/api\/samples\/plan\.jpg$/, async (req, res) => {
+      const file = join(samplesDir, "plan.jpg");
+      if (!existsSync(file)) throw fail(404, "Not found.");
+      res.writeHead(200, { ...SECURITY, "content-type": "image/jpeg", "cache-control": "private, max-age=3600" });
+      res.end(readFileSync(file));
+    }],
     // the homeowner's link: made by the installer, opened by the homeowner, unlocked with a code sent to their phone
     ["POST", /^\/api\/visits\/([a-z0-9-]+)\/link$/, async (req, res, [id]) => {
       const { token, expiresAt } = links.create(id);
@@ -305,6 +361,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       if (/^\/h\/[A-Za-z0-9_-]{1,64}$/.test(url.pathname)) return send(res, 200, readFileSync(join(publicDir, "home.html")), TYPES[".html"]); // the page itself knows nothing; it asks the API
       // the checklist rules are plain code; the installer view uses the same file to apply them offline
       if (url.pathname === "/lib/checklist.mjs") return send(res, 200, readFileSync(join(ROOT, "core", "checklist.mjs")), TYPES[".mjs"]);
+      if (url.pathname === "/lib/plan.mjs") return send(res, 200, readFileSync(join(ROOT, "twin", "plan.mjs")), TYPES[".mjs"]); // the page warps the photo with the same code
       let rel;
       try { rel = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname.slice(1)); } catch { return send(res, 400, "Bad request", "text/plain; charset=utf-8"); }
       const base = resolve(publicDir), file = resolve(base, rel);
@@ -328,5 +385,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const env = process.env;
   const whatsapp = createWhatsApp({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_WHATSAPP_NUMBER });
   createServer(createApp({ decide, generate, ...voice, whatsapp, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "",
-    verifier: createVerifier({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET }), publicBase: env.PUBLIC_BASE_URL || "" })).listen(port, "127.0.0.1", () => console.log(`Kiebitz is on http://localhost:${port}`));
+    verifier: createVerifier({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET }), publicBase: env.PUBLIC_BASE_URL || "",
+    vectorise: env.F13_BASE_URL && env.F13_API_KEY ? nodeVectoriser(env).vectorise : null })).listen(port, "127.0.0.1", () => console.log(`Kiebitz is on http://localhost:${port}`));
 }

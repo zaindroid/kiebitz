@@ -108,7 +108,7 @@ export function createStore({ dir = join("data", "visits"), seedDir = null, now 
     filePath(id, name) {
       if (!ID.test(String(id)) || !FILE.test(String(name))) return null;
       const visit = visits.get(id);
-      if (!visit || !visit.sources.some((s) => s.file === name) && !Object.values(visit.signatures || {}).some((s) => s.file === name)) return null;
+      if (!visit || !visit.sources.some((s) => s.file === name) && !Object.values(visit.signatures || {}).some((s) => s.file === name) && visit.planPhoto?.file !== name) return null;
       const path = pathOf(id, name);
       return existsSync(path) ? path : null;
     },

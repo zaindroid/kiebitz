@@ -7,30 +7,29 @@
 //   set_marker   {x, y, z?, heading_deg?, label?}   "you are here" dot, in figure coordinates
 //   clear_marker {}
 //   set_hazards  {hazards: [{id, x, y, r, text}]}   set_marker then reports which ones the dot is inside
+//   set_pins     {pins: [{id, x, y, z?, label, kind?}]}   tappable pins; a tap tells the host page which one
+//
+// The page only takes postMessage calls from its own origin.
 //
 // Usage:  node build-twin.mjs <figure.json> <out.html> [--kit <path to figure-kit>] [--labels off]
+// From code: buildTwin(figure, {labels}) returns {html, scripts, parts}; `scripts` are the inline scripts,
+// so a server can allow exactly those in its Content-Security-Policy.
 // Zero dependencies. Node 18+.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const args = process.argv.slice(2);
-const flag = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : fallback; };
-const kit = resolve(flag("--kit", "./vendor/figure-kit"));
-const labels = flag("--labels", "on") !== "off";
-const [input, output] = args;
-if (!input || !output) { console.error("Usage: node build-twin.mjs <figure.json> <out.html> [--kit <path>] [--labels off]"); process.exit(1); }
+const KIT = fileURLToPath(new URL("../vendor/figure-kit", import.meta.url));
 
-const src = (name) => readFileSync(resolve(kit, "src", name), "utf8");
+/** figure (the JSON object) -> {html, scripts, parts}. Throws an error listing what is wrong with the figure. */
+export async function buildTwin(input, { kit = KIT, labels = true } = {}) {
+// line endings are made plain: a browser hashes an inline script with them normalised, and the server's hash must match
+const src = (name) => readFileSync(resolve(kit, "src", name), "utf8").replace(/\r\n?/g, "\n");
 const { normalize } = await import(pathToFileURL(resolve(kit, "src", "spec.mjs")).href);
 
-const result = normalize(JSON.parse(readFileSync(input, "utf8")));
-if (!result.ok || !result.figure) {
-  console.error("The figure has errors:");
-  for (const message of result.errors) console.error("  " + message);
-  process.exit(1);
-}
+const result = normalize(input);
+if (!result.ok || !result.figure) throw Object.assign(new Error("The figure has errors: " + result.errors.join(" ")), { errors: result.errors });
 const fig = result.figure;
 
 const strip = (source) => source.replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|class)\b)/gm, "");
@@ -61,8 +60,37 @@ function ovPlace() {
   cone.style.display = "";
   cone.style.transform = "rotate(" + (Math.atan2(q[1] - p[1], q[0] - p[0]) / DEG + 90).toFixed(1) + "deg)";
 }
+// pins: places on the model that belong to an item of the checklist. A tap is reported to the host page.
+const pins = { list: [], layer: document.createElement("div") };
+pins.layer.className = "ov-pins";
+tagLayer.appendChild(pins.layer);
+function pinsPlace() {
+  for (const pin of pins.list) {
+    const p = project(toView([pin.x, pin.y, pin.z]));
+    pin.el.style.visibility = p ? "visible" : "hidden";
+    if (p) pin.el.style.transform = "translate(" + p[0].toFixed(1) + "px," + p[1].toFixed(1) + "px)";
+  }
+}
+function pinsSet(list) {
+  pins.layer.textContent = "";
+  pins.list = list.slice(0, 40).map((raw, i) => ({ id: String(raw.id ?? i + 1), x: Number(raw.x), y: Number(raw.y), z: Number.isFinite(Number(raw.z)) ? Number(raw.z) : 0.5, label: String(raw.label ?? "").slice(0, 60), kind: raw.kind === "hazard" || raw.kind === "done" ? raw.kind : "open" }))
+    .filter((pin) => Number.isFinite(pin.x) && Number.isFinite(pin.y));
+  for (const pin of pins.list) {
+    pin.el = document.createElement("button");
+    pin.el.type = "button";
+    pin.el.className = "ov-pin";
+    pin.el.dataset.kind = pin.kind;
+    pin.el.title = pin.label;
+    const text = document.createElement("span");
+    text.textContent = pin.label;
+    pin.el.appendChild(text);
+    pin.el.addEventListener("click", () => { if (window.parent !== window) window.parent.postMessage({ type: "figure.pin", id: pin.id }, window.location.origin); });
+    pins.layer.appendChild(pin.el);
+  }
+  dirty = true;
+}
 const ovPlaceTags = placeTags;
-placeTags = function () { ovPlaceTags(); ovPlace(); };
+placeTags = function () { ovPlaceTags(); ovPlace(); pinsPlace(); };
 
 const ovNear = () => !ov.at ? [] : ov.hazards
   .map((z) => ({ id: z.id, text: z.text, distance: +Math.hypot(ov.at[0] - z.x, ov.at[1] - z.y).toFixed(2), r: z.r }))
@@ -87,6 +115,7 @@ call = function (name, args) {
       .filter((z) => Number.isFinite(z.x) && Number.isFinite(z.y));
     return { ok: true, hazards: ov.hazards.length, near: ovNear() };
   }
+  if (name === "set_pins") { pinsSet(Array.isArray(args.pins) ? args.pins : []); return { ok: true, pins: pins.list.length }; }
   // In the app, picking a part must not throw the rest of the model out of view: stay put unless asked to fly.
   if (name === "highlight_part" && args.fly === undefined) args = { ...args, fly: false };
   if (name === "frame_all") { const c = now(); fly(fit([LO, HI], c.az, c.el)); return { ok: true, state: state() }; }
@@ -106,6 +135,7 @@ TOOLS.push(
   { name: "set_marker", description: "Show a 'you are here' dot at x, y (figure coordinates). heading_deg is clockwise from north (the back). Returns the hazards the dot is inside.", parameters: { type: "object", properties: { x: { type: "number" }, y: { type: "number" }, z: { type: "number" }, heading_deg: { type: "number" }, label: { type: "string" } }, required: ["x", "y"] } },
   { name: "clear_marker", description: "Hide the 'you are here' dot.", parameters: { type: "object", properties: {} } },
   { name: "set_hazards", description: "Set circular hazard zones. Each is {id, x, y, r, text}.", parameters: { type: "object", properties: { hazards: { type: "array", items: { type: "object" } } }, required: ["hazards"] } },
+  { name: "set_pins", description: "Show tappable pins. Each is {id, x, y, z, label, kind}; kind is open, done or hazard.", parameters: { type: "object", properties: { pins: { type: "array", items: { type: "object" } } }, required: ["pins"] } },
   { name: "frame_all", description: "Bring the whole model back into view, keeping the current angle.", parameters: { type: "object", properties: {} } },
   { name: "frame", description: "Zoom so the listed parts, and the marker unless marker is false, all fit in view.", parameters: { type: "object", properties: { parts: { type: "array", items: { type: "string" } }, marker: { type: "boolean" } } } },
 );
@@ -132,14 +162,23 @@ html,body{height:100%;margin:0;background:transparent;overflow:hidden}
 .ov-cone{position:absolute;left:-13px;top:-34px;width:0;height:0;border-left:13px solid transparent;border-right:13px solid transparent;border-bottom:30px solid rgba(28,109,208,.38);transform-origin:13px 34px}
 .ov-label{position:absolute;left:14px;top:-10px;white-space:nowrap;font:600 12px var(--fk-sans);color:#1c6dd0;paint-order:stroke;text-shadow:0 0 3px #fff,0 0 3px #fff}
 .ov-label:empty{display:none}
+.ov-pins{position:absolute;inset:0;pointer-events:none}
+.ov-pin{position:absolute;left:0;top:0;width:0;height:0;padding:0;border:0;background:none;pointer-events:auto;cursor:pointer;will-change:transform}
+.ov-pin::before{content:"";position:absolute;left:-11px;top:-30px;width:22px;height:22px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#b3261e;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.ov-pin[data-kind="done"]::before{background:#17794a}
+.ov-pin[data-kind="hazard"]::before{background:#8a5a00}
+.ov-pin span{position:absolute;left:14px;top:-32px;white-space:nowrap;font:600 12px var(--fk-sans);color:#16181d;background:rgba(255,255,255,.92);padding:2px 6px;border-radius:6px;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.ov-pin:focus-visible span{outline:2px solid #1c4fd0}
 `;
 
-const script = [scoped("mesh.mjs", "meshOf, rayHit"), scoped("tools.mjs", "toolList, toOpenAI, toAnthropic"), src("runtime.js"), additions].join("\n");
+const guard = `window.addEventListener("message", (event) => { if (event.origin !== window.location.origin) event.stopImmediatePropagation(); }, true);`;
+const script = [guard, scoped("mesh.mjs", "meshOf, rayHit"), scoped("tools.mjs", "toolList, toOpenAI, toAnthropic"), src("runtime.js"), additions].join("\n");
 
 // The kit's runtime looks these elements up, so they exist but are never shown.
 const stubs = `<div class="ov-stubs" hidden><span data-name></span><span data-role></span><span data-readout></span><span data-status></span><div class="fk-tools"></div><form class="fk-ask"><input type="text"><span data-reply></span><button type="button" data-mic></button></form></div>`;
 const steps = `<div class="fk-steps" hidden><button type="button" data-step-prev></button><div><span data-step-count></span><span data-step-title></span><div data-step-text></div></div><button type="button" data-step-next></button><div data-step-dots></div></div>`;
 
+const data = `window.__FIGURE__=${embed(fig)};`, code = `(() => {\n${script}\n})();`;
 const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -153,12 +192,27 @@ const html = `<!doctype html>
 <div class="fk-view"><canvas aria-hidden="true"></canvas><svg class="fk-flows" aria-hidden="true"></svg><div class="fk-tags" aria-hidden="true"></div><div class="fk-plan"></div>${steps}</div>
 ${stubs}
 </div>
-<script>window.__FIGURE__=${embed(fig)};</script>
-<script>(() => {
-${script}
-})();</script>
+<script>${data}</script>
+<script>${code}</script>
 </body>
 </html>
 `;
-writeFileSync(output, html);
-console.log(`Built ${output}: ${fig.parts.length} parts, ${(html.length / 1024).toFixed(0)} KB, labels ${labels ? "on" : "off"}.`);
+return { html, scripts: [data, code], parts: fig.parts.length };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  const flag = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : fallback; };
+  const kit = resolve(flag("--kit", KIT));
+  const labels = flag("--labels", "on") !== "off";
+  const [input, output] = args;
+  if (!input || !output) { console.error("Usage: node build-twin.mjs <figure.json> <out.html> [--kit <path>] [--labels off]"); process.exit(1); }
+  try {
+    const { html, parts } = await buildTwin(JSON.parse(readFileSync(input, "utf8")), { kit, labels });
+    writeFileSync(output, html);
+    console.log(`Built ${output}: ${parts} parts, ${(html.length / 1024).toFixed(0)} KB, labels ${labels ? "on" : "off"}.`);
+  } catch (error) {
+    console.error(error.errors ? "The figure has errors:\n  " + error.errors.join("\n  ") : error.message);
+    process.exit(1);
+  }
+}

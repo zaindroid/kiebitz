@@ -251,6 +251,7 @@ function update(data, changed) {
     for (const [seconds, row] of lineNodes) row.classList.toggle("used", used.has(seconds));
     if (fresh.length) $("lines").scrollTop = $("lines").scrollHeight;
   }
+  $("twin").refreshPins?.();
   for (const c of changed || []) {
     const node = document.querySelector(`[data-task="${CSS.escape(c.id)}"]`), target = node && (node.closest(".item") || node);
     if (target) { target.classList.remove("flash"); void target.offsetWidth; target.classList.add("flash"); }
@@ -338,6 +339,7 @@ async function load(id) {
   $("verdict").replaceChildren(el("h2", { text: "Reading the visit…" }));
   $("verdict").dataset.state = "";
   $("checklist").replaceChildren(); $("lines").replaceChildren(); $("timing").textContent = "";
+  $("twin").hidden = true;
   try {
     current = null;
     const res = await fetch(`/api/visits/${encodeURIComponent(id)}`);
@@ -347,6 +349,11 @@ async function load(id) {
     current = data;
     render(data);
     listen(id);
+    $("plan-link").href = `plan.html?visit=${encodeURIComponent(id)}`;
+    // the 3D model, if this visit has a floor plan; a tapped pin opens its item
+    import("./twin.js").then((twin) => twin.mountTwin($("twin"), id, jumpTo)).catch(() => {});
+    const item = new URLSearchParams(location.search).get("item");
+    if (item) setTimeout(() => jumpTo(item), 300);
   } catch (error) {
     $("verdict").replaceChildren(el("h2", { text: "This visit could not be read." }), el("div", { class: "sub", text: error.message }));
   }
