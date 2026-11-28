@@ -57,7 +57,7 @@ test("repository: no key value from .env is in any tracked file, and the pages h
     assert.equal(/<script(?![^>]*\bsrc=)[^>]*>/.test(html), false, `${page} has an inline script`);
     assert.equal(/\sstyle=|<style\b|\son[a-z]+=/.test(html), false, `${page} has inline style or an event attribute`);
   }
-  for (const file of ["app.js", "visit.js", "home.js", "plan.js", "twin.js", "dom.js", "open.js", "providers.js", "queue.js", "audio.js"]) {
+  for (const file of ["app.js", "visit.js", "home.js", "plan.js", "twin.js", "dom.js", "open.js", "providers.js", "queue.js", "audio.js", "map.js", "where.js", "pose.js", "locate.js"]) {
     assert.equal(/\.innerHTML|\.outerHTML|insertAdjacentHTML|document\.write/.test(readFileSync(new URL(`../public/${file}`, import.meta.url), "utf8")), false, `${file} builds markup from text`);
   }
   const env = new URL("../.env", import.meta.url);

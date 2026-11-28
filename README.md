@@ -55,7 +55,7 @@ Every key is optional: a part whose key is missing says so, and the rest works.
 | --- | --- |
 | `/` | The full checklist with the verdict, quotes, photos, the conversation, and "Play as live visit". |
 | `/visit.html` | The installer's view for a phone: the verdict, then only what is still open, each with one action. |
-| `/plan.html?visit=<id>` | A photo of a floor plan to a 3D model with pins. |
+| `/plan.html?visit=<id>` | A floor plan photo, a 3D scan, or rooms walked with the camera, to a 3D model with pins. |
 | `/h/<token>` | The homeowner's page for adding missing photos after the visit. |
 
 ## Outside services
@@ -90,6 +90,8 @@ is only paid for once while developing.
         Records the sample conversation in data/samples/conversation/ with Gradium voices.
     node --env-file=.env tools/try-plan.mjs <picture> [width in metres]
         Floor plan picture to SVG, rooms and a figure, without the app.
+    node tools/make-scan-sample.mjs
+        Writes data/samples/scan.obj, a small house as a 3D mesh, for showing the scan import without a scanner.
     node twin/build-twin.mjs <figure.json> <out.html>
         A figure to a page that shows only the 3D model.
     node --env-file=.env tools/try-decision.mjs checklist|photo <checklist.json> <transcript.json|photo>
@@ -151,6 +153,45 @@ indoor unit, narrow passage), placed by the room names on the plan or by hand, a
 a pin opens its checklist item. The model is its own document in a frame and only takes messages from the
 app's own origin.
 
+## 3D scans
+
+Instead of a paper plan, `/plan.html` also takes a 3D scan of the house: an OBJ or PLY file as scanner apps
+export it, made with a LiDAR phone or from photos. `core/scan.mjs` reads the points (and, for a mesh, takes
+more points across each triangle), keeps those between 1.0 and 1.9 m above the floor, which is above the
+furniture and below the door heads, and drops them onto a 5 cm grid. Cells with enough points are wall.
+The rooms are then found on that grid by the same code that reads a traced plan: door openings are
+closed, and every space that is shut in is a room. The space that reaches the edge of the grid is the
+outside, and the hollow between the two faces of a wall is not a room. A scan is in metres, so the
+model has the real sizes. Which axis points up is worked out from the scan, or given with `?up=y` or `?up=z`.
+
+A scan has no room names. They are typed in under "Room names" on the plan page, and the pins follow
+them (the meter cabinet in the hall, the indoor unit in the boiler room, the narrow passage on the stairs).
+
+A web page cannot read a phone's LiDAR sensor itself, so the scan comes in as a file. What a page can do
+on a phone whose browser has AR tracking (WebXR, today Chrome on Android) is walk the rooms: "Or walk the
+rooms with the camera" lets you aim at each corner of a floor and mark it, room by room, and builds the
+plan from those corners (`POST /api/visits/<id>/plan/trace`).
+
+## Where the installer is
+
+Once a visit has a plan, the installer's view shows it as a map under "Where you are", and the checklist
+page shows a "you are here" dot on the 3D model. A position is posted to `POST /api/visits/<id>/position`
+(in metres, or as fractions across the plan) and passed on at once to every open page of that visit, with
+the room it is in and any marked hazard it is close to. It is kept in memory only and never fills
+anything in the checklist.
+
+The phone can find its position in three ways (`public/locate.js`, arithmetic in `public/pose.js`):
+
+| Way | How | Needs |
+| --- | --- | --- |
+| camera | the browser's AR tracking: camera and motion sensors together, to a few centimetres | a browser with WebXR, a secure address (https or localhost) |
+| steps | a step counter from the accelerometer, and the compass for the direction; good to a metre or two, and it drifts | motion sensors, a secure address; iOS asks for permission |
+| tap | a tap on the map | nothing |
+
+Camera and steps need a start: tap the map where you stand, then "Set which way I face" and tap a spot
+in that direction. Walls are not taken into account by the step counter. "Play sample walk" moves the dot
+through the sample plan without a device (`data/samples/walk.json`).
+
 ## Working offline
 
 The installer's view keeps working without a connection.
@@ -189,7 +230,8 @@ and so is every change of a result. With `CLICKHOUSE_URL` set the rows go to Cli
 - Pages are built with DOM calls and `textContent`, never `innerHTML`. The Content-Security-Policy allows
   no inline scripts or styles; the 3D model page is the one exception and allows exactly its two inline
   scripts by their hashes.
-- POST routes are rate limited per IP address (tighter for sending and checking codes), request bodies have
+- POST routes are rate limited per IP address (tighter for sending and checking codes, wider for positions,
+  which a followed phone sends a few times a second), request bodies have
   size limits, and errors are answered with a plain sentence, never a stack.
 - Credentials for Vonage are only ever sent to Vonage's own hosts, also when fetching message media.
 
@@ -218,6 +260,8 @@ Keys are given at run time; none are in the image.
     core/whatsapp.mjs    chat exports, zip, Vonage Messages, webhook signatures
     core/homeowner.mjs   the homeowner's link and Vonage Verify
     core/pins.mjs        pins and hazards on the model, corner suggestion
+    core/scan.mjs        3D scans: OBJ and PLY, the wall grid, rooms
+    core/position.mjs    where the installer is: room, nearby hazards, live to the pages
     core/runlog.mjs      the run log           core/score.mjs    the score
     core/uploads.mjs     what an upload really is, and the size limits
     twin/plan.mjs        floor plan: warp, SVG cleaning and reading, rooms, figure
