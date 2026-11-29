@@ -6,6 +6,31 @@ missing or unclear before the installer leaves the house.
 
 Kiebitz is German for lapwing. "Kiebitzen" means looking over someone's shoulder.
 
+Built for the Reonic track at BIG BERLIN HACK.
+
+## Why it stands out
+
+- **Never invents a fact.** The model does not write into the checklist. Every value is tied by code to an
+  exact transcript line, a message or a photo, and one tap shows it. What cannot be tied stays open.
+- **Scored, not claimed.** Against hand-written answer keys for the three recorded visits: 113 of 117
+  checklist items correct and none wrong. The rest are left open, not guessed. `tools/score.mjs` reruns it,
+  and the app shows the same score under "How we know".
+- **Live during the visit.** The checklist fills while the installer talks. "Play as live visit" replays a
+  recorded visit line by line and shows each item turn from missing to answered, with its quote.
+- **Photos that are read, not just stored.** Each photo is checked for glare, blur and the right subject,
+  put in its slot, and the printed values on meters, nameplates and cabinets are read and compared with what
+  was said. A difference is a conflict the installer settles with one tap.
+- **"You cannot leave yet."** One verdict counts what would bring the installer back: required answers and
+  photos that are missing, unclear or rejected. It is spoken aloud on the phone.
+- **The house as a 3D model.** From a floor plan photo, a LiDAR scan (OBJ or PLY) or rooms walked with the
+  camera, with pins where the meter, the cabinet and the heat pump go, and the installer's position on it.
+- **The homeowner closes the gaps.** After the visit a link goes to the homeowner; a code to their phone
+  opens it, and the missing photos they add are checked the same way.
+- **WhatsApp in.** Photos, voice messages and texts sent on WhatsApp land in the visit, and a short reply
+  says what is still missing.
+- **Works with no signal.** The installer's page keeps working in a cellar and sends what it collected when
+  the connection is back.
+
 ## What it does
 
 - **Closed items** (single-choice items and checkboxes) are answered from the conversation in three passes:
