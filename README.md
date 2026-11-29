@@ -64,7 +64,10 @@ the error format, the upload limits and how the access key works. It is generate
 | `/plan.html?visit=<id>` | A floor plan photo, a 3D scan, or rooms walked with the camera, to a 3D model with pins. |
 | `/h/<token>` | The homeowner's page for adding missing photos after the visit. |
 
-## Outside services
+## Partner technologies
+
+Google DeepMind (Gemini), Gradium, Vonage and ClickHouse each do a real job in the app, F13 traces the floor
+plan, and Aikido scans this repository (see Security notes).
 
 | Service | Used for | Where |
 | --- | --- | --- |
@@ -250,6 +253,8 @@ and so is every change of a result. With `CLICKHOUSE_URL` set the rows go to Cli
   which a followed phone sends a few times a second), request bodies have
   size limits, and errors are answered with a plain sentence, never a stack.
 - Credentials for Vonage are only ever sent to Vonage's own hosts, also when fetching message media.
+- No packages are installed: the app is Node's standard library plus the files here, so there is no
+  dependency to go out of date. Keys live only in `.env`, which is never committed.
 
 ## Docker
 
