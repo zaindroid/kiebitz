@@ -44,7 +44,7 @@ async function standing(visit, pill) {
   try { ({ visits } = await api("/api/visits")); } catch { $("state").replaceChildren(el("i", { class: "dot miss" }), "Offline"); $("state").hidden = false; }
   const demo = visits.filter((v) => v.seeded).at(-1), latest = visits.at(-1);
   $("demo").hidden = !demo;
-  if (demo) $("demo").addEventListener("click", () => { location.href = to("index.html", demo.id, "&play=1"); });
+  if (demo) $("demo").addEventListener("click", () => { location.href = to("visit.html", demo.id, "&play=1"); });
   const recent = visits.slice(-4).reverse();
   $("recent-box").hidden = !recent.length;
   $("recent").replaceChildren(...recent.map((v, i) => {

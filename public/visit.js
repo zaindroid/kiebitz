@@ -482,13 +482,13 @@ function draw() {
   const rows = [...done].sort((a, b) => order.get(b[0]) - order.get(a[0]));
   const gotRow = ([id, label, value]) => el("div", { class: fresh.has(id) ? "flash" : "" }, el("span", { class: "tick" }, icon("check", 12)), el("span", { class: "grow", text: label }), el("span", { class: "val" }, el("span", { text: value })));
   $("got-count").textContent = String(done.length);
-  $("got").replaceChildren(...(rows.length ? [...rows.slice(0, 5).map(gotRow), rows.length > 5 ? el("details", null, el("summary", { text: `Show all ${rows.length}` }), rows.slice(5).map(gotRow)) : ""]
+  $("got").replaceChildren(...(rows.length ? [...rows.slice(0, 8).map(gotRow), rows.length > 8 ? el("details", null, el("summary", { text: `Show all ${rows.length}` }), rows.slice(8).map(gotRow)) : ""]
     : [el("div", { class: "empty", text: "Nothing yet. Tap the microphone and start talking." })]));
   const lacking = [...(v.conflicts || []).map((c) => ({ id: `clash:${c.id}:${c.kind || "said"}`, glyph: "close", label: `${clean(c.label).replace(/\s*\(.*\)$/, "")}: two values do not match`, bad: true })),
     ...asks.map((t) => ({ id: t.id, glyph: "chat", label: t.label, note: t.task?.state === "unclear" ? "unclear" : "" })), ...shots.map((t) => ({ id: t.id, glyph: "camera", label: t.label, note: "photo" }))];
   $("missing-count").textContent = String(lacking.length);
   $("missing").replaceChildren(...(lacking.length ? lacking.map((m) => el("button", { type: "button", class: m.bad ? "bad" : "", onclick: () => pick(m.id) },
-    el("span", { class: "what" }, icon(m.glyph, 16)), el("span", { class: "grow", text: m.label }), el("span", { class: "val" }, m.note ? el("span", { text: m.note }) : null, icon("chevron", 16))))
+    el("span", { class: "cross" }, icon("close", 12)), el("span", { class: "grow", text: m.label }), el("span", { class: "val" }, el("span", { text: m.note || (m.glyph === "camera" ? "photo" : "") }), icon("chevron", 16))))
     : [el("div", { class: "empty ok", text: "Nothing is missing." })]));
 
   // 2. Add: one thing at a time
@@ -528,7 +528,49 @@ function draw() {
   opened = true;
 }
 
+// ---- the demo: a recorded visit is played line by line, and the checklist follows as it would on site ----
+let demo = null;
+async function playDemo(id) {
+  const run = (demo = { timer: 0 });
+  toolNote("Getting the demo ready…");
+  let live;
+  try { live = await call(`/api/live?id=${encodeURIComponent(id)}`); } catch (error) { demo = null; toolNote(error.offline ? "The demo needs a connection." : error.message); return; }
+  if (demo !== run) return;
+  if (events) events.close();
+  const lines = live.transcript.segments, steps = live.steps;
+  let shown = 0, step = 0;
+  order.clear(); seen = 0; opened = false; skipped.clear(); local.clear();
+  data = { id, template: live.template, transcript: { segments: [] }, result: steps[0].result, version: Infinity };
+  go("talk");
+  draw(); // nothing has been said yet: everything is still missing
+  const box = $("toast");
+  clearTimeout(noticeTimer);
+  box.dataset.state = "ok";
+  box.replaceChildren(icon("play", 18), el("span", { class: "grow", text: "Demo: a recorded visit is playing." }), el("button", { class: "link", type: "button", onclick: stopDemo, text: "Stop" }));
+  box.hidden = false;
+  const tick = () => {
+    if (demo !== run) return;
+    if (shown >= lines.length) { stopDemo(); return; }
+    const line = lines[shown++];
+    toolNote(`${line.speaker}: ${line.text}`);
+    while (steps[step + 1] && steps[step + 1].upTo <= shown) step++;
+    if (data.result !== steps[step].result) { data = { ...data, result: steps[step].result }; draw(); }
+    const gap = shown < lines.length ? (lines[shown].timeSeconds - line.timeSeconds) * 1000 / 20 : 600;
+    run.timer = setTimeout(tick, Math.max(250, Math.min(1500, gap)));
+  };
+  run.timer = setTimeout(tick, 800);
+}
+function stopDemo() {
+  if (!demo) return;
+  clearTimeout(demo.timer);
+  demo = null;
+  $("toast").hidden = true;
+  toolNote("That was the demo. This is the visit as it ended.");
+  open(visitId());
+}
+
 async function refresh() {
+  if (demo) return; // the demo draws its own results
   const id = visitId();
   if (!id) return;
   let next;
@@ -554,6 +596,7 @@ function listen(id) {
 }
 
 async function open(id) {
+  if (demo) { clearTimeout(demo.timer); demo = null; }
   data = null; position = null; local.clear(); skipped.clear(); order.clear();
   focus = null; twinFor = null; seen = 0; opened = false; listening = null;
   $("got").replaceChildren(); $("missing").replaceChildren(); $("twin").hidden = true; $("inbox").hidden = true; $("toast").hidden = true;
@@ -602,8 +645,12 @@ async function open(id) {
   drawDock();
   drawTabs();
   await loadWaiting();
-  const wanted = new URLSearchParams(location.search).get("visit");
-  if (visits.length) { select.value = visits.some((v) => v.id === wanted) ? wanted : visits.at(-1).id; await open(select.value); }
+  const asked = new URLSearchParams(location.search), wanted = asked.get("visit"), play = asked.get("play"); // read now: opening a visit rewrites the address
+  if (visits.length) {
+    select.value = visits.some((v) => v.id === wanted) ? wanted : visits.at(-1).id;
+    await open(select.value);
+    if (play) playDemo(select.value); // "Try the demo" on the start page
+  }
   else $("verdict").replaceChildren(el("h2", { text: "No visits on this phone yet." }), el("div", { class: "sub", text: "Open the page once with a connection." }));
   flush();
 })();

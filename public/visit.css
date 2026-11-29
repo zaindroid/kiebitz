@@ -277,3 +277,9 @@ label.btn.act:focus-within{outline:2px solid var(--primary);outline-offset:2px}
 .card.wa .mid{gap:6px}
 .card.wa .chips{width:100%}
 .card.wa .chip{flex:1 1 100%;text-align:left}
+
+/* what is missing carries a cross, what was heard a tick; a new tick slides in on top and pushes the rest down */
+.rows .cross{width:20px;height:20px;border-radius:50%;border:1px solid var(--miss);background:var(--miss-bg);color:var(--miss);display:flex;align-items:center;justify-content:center;flex:none}
+.rows .flash{animation:flash 2s ease-out,drop .35s ease-out}
+@keyframes drop{from{opacity:0;transform:translateY(-14px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.rows .flash{animation:none}}
