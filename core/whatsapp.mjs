@@ -84,21 +84,24 @@ export function createWhatsApp({ apiKey, apiSecret, from, fetchImpl = fetch, gap
   let last = 0, chain = Promise.resolve();
   const ready = !!(apiKey && apiSecret && from);
   const auth = "Basic " + Buffer.from(`${apiKey}:${apiSecret}`).toString("base64");
-  function send(to, text) {
+  const post = (to, message) => {
     if (!ready) return Promise.resolve({ sent: false, reason: "WhatsApp is not set up." });
     const job = chain.then(async () => {
       const wait = last + gapMs - Date.now();
       if (wait > 0) await sleep(wait);
       last = Date.now();
       const res = await fetchImpl(url, { method: "POST", headers: { authorization: auth, "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ from: digits(from), to: digits(to), message_type: "text", text: String(text).slice(0, 1000), channel: "whatsapp" }), signal: AbortSignal.timeout(20000) });
+        body: JSON.stringify({ from: digits(from), to: digits(to), channel: "whatsapp", ...message }), signal: AbortSignal.timeout(20000) });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(`Vonage ${res.status}: ${String(json.title || json.detail || "the message was not accepted").slice(0, 200)}`);
       return { sent: true, id: json.message_uuid || null };
     });
     chain = job.catch(() => {});
     return job;
-  }
+  };
+  const send = (to, text) => post(to, { message_type: "text", text: String(text).slice(0, 1000) });
+  /** A question with its answers to tap: buttons for up to three, a list to pick from for more. */
+  const sendChoices = (to, text, options) => post(to, { message_type: "custom", custom: choiceMessage(text, options) });
   /** Media of an inbound message. Credentials are only ever sent to Vonage's own hosts. */
   async function fetchMedia(mediaUrl, limit) {
     let target;
@@ -111,7 +114,7 @@ export function createWhatsApp({ apiKey, apiSecret, from, fetchImpl = fetch, gap
     if (data.length > limit) throw new Error("The media file is too large.");
     return data;
   }
-  return { send, fetchMedia, ready };
+  return { send, sendChoices, fetchMedia, ready };
 }
 
 /**
@@ -208,6 +211,17 @@ export async function meantOption({ text, asks, decide, info = {} }) {
     if (option && p >= 0.5 && (!best || p > best.p)) best = { ask, option, p };
   });
   return best;
+}
+
+/**
+ * WhatsApp's own message with answers to tap. Up to three options are reply buttons (20 characters each);
+ * more become a list to pick from (24 characters, with the full text under it). The id of option n is "opt:n".
+ */
+export function choiceMessage(text, options) {
+  const short = (label, max) => (label.length > max ? label.slice(0, max - 1).trimEnd() + "…" : label);
+  const body = { text: String(text).slice(0, 1000) };
+  if (options.length <= 3) return { type: "interactive", interactive: { type: "button", body, action: { buttons: options.map((o, i) => ({ type: "reply", reply: { id: `opt:${i + 1}`, title: short(o.label, 20) } })) } } };
+  return { type: "interactive", interactive: { type: "list", body, action: { button: "Choose", sections: [{ title: "Answers", rows: options.slice(0, 10).map((o, i) => ({ id: `opt:${i + 1}`, title: short(o.label, 24), ...(o.label.length > 24 ? { description: o.label.slice(0, 72) } : {}) })) }] } } };
 }
 
 /** A question back to the sender. With options they are numbered, to be answered with the number; without, a plain answer is asked for. */

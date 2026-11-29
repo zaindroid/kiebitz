@@ -211,6 +211,13 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     if (items.some((i) => i.type === "Checkbox" && i.parts.some((p) => p.id === blocker.id))) return [{ label: "Yes" }, { label: "No" }];
     return null;
   };
+  // a question with answers: as buttons to tap where WhatsApp takes them, else as a numbered list to answer with the number
+  const askChoices = async (to, hello, question, options) => {
+    if (options?.length && whatsapp.sendChoices) {
+      try { const sent = await whatsapp.sendChoices(to, [hello, question].filter(Boolean).join("\n\n"), options); if (sent?.sent) return sent; } catch (error) { quiet(error); }
+    }
+    return whatsapp.send(to, [hello, askBack(question, options)].filter(Boolean).join("\n\n"));
+  };
   async function inbound(req, url) {
     const body = await readBody(req, 256 * 1024);
     if (!fromVonage(req, url, body)) throw fail(401, "This request is not signed.");
@@ -223,13 +230,18 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     const sender = String(msg.profile?.name || "Customer").slice(0, 60), at = String(msg.timestamp || new Date().toISOString()).slice(0, 40);
     const mediaUrl = msg.message_type === "image" ? msg.image?.url : msg.message_type === "audio" ? msg.audio?.url : null;
     const media = mediaUrl && whatsapp ? await whatsapp.fetchMedia(mediaUrl, msg.message_type === "image" ? LIMITS.photo : LIMITS.audio) : null;
-    let text = (msg.message_type === "text" ? String(msg.text ?? "") : String(msg.image?.caption ?? "")).trim();
+    // a tapped button or list entry arrives as a reply with the id of the option; it counts as written text
+    const tapped = msg.message_type === "reply" || msg.message_type === "button" ? (msg.reply || msg.button || {}) : null;
+    const tappedOption = /^opt:(\d{1,2})$/.exec(String(tapped?.id ?? tapped?.payload ?? ""))?.[1] || "";
+    const wrote = msg.message_type === "text" || !!tapped;
+    let text = (tapped ? tappedOption || String(tapped.title ?? tapped.text ?? "") : msg.message_type === "text" ? String(msg.text ?? "") : String(msg.image?.caption ?? "")).trim();
     const greeted = !!visit.greetedAt || visit.sources.some((x) => /^whatsapp/.test(x.origin || ""));
     const before = (engine.peek(visit.id) || await engine.get(visit.id).catch(() => null))?.result || null, had = new Set(visit.sources.map((x) => x.id));
 
     // is this the answer to a question the assistant asked back?
-    const wait = pending.get(visit.id), live = wait && wait.until > Date.now() && msg.message_type === "text" && text ? wait : null;
+    const wait = pending.get(visit.id), live = wait && wait.until > Date.now() && wrote && text ? wait : null;
     pending.delete(visit.id);
+    if (tapped && !live) text = String(tapped.title ?? tapped.text ?? "").trim(); // a button of a question that is no longer waiting: take its words
     let file = null, added = null, did = "";
     if (live?.kind === "slot") { // "which photo is it?"
       const choice = pickOption(live.options, text);
@@ -275,14 +287,14 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       if (did) return whatsapp.send(msg.from, messageReply({ before, after: data.result, repeat: false, hello, more, did }));
       if (file && !facts.fits && facts.usable !== false) { // a photo the check could not place: let the sender say what it shows
         const options = [...next.filter((b) => b.kind === "photo").slice(0, 3).map((b) => ({ id: b.id, label: b.label.split(": ").pop().replace(/\s*\(.*\)$/, "") })), { id: null, label: "None of these" }];
-        if (options.length > 1) { pending.set(visit.id, { kind: "slot", file, options, until }); return whatsapp.send(msg.from, [hello, askBack("Thanks for the photo. Which one is it?", options)].filter(Boolean).join("\n\n")); }
+        if (options.length > 1) { pending.set(visit.id, { kind: "slot", file, options, until }); return askChoices(msg.from, hello, "Thanks for the photo. Which one is it?", options); }
       }
       if (!file && !did && text && !facts.noted.length && !/^\s*(list|status|what is missing|\?)\s*$/i.test(text)) { // words that answered nothing: ask one question properly
         const ask = next.find((b) => b.kind !== "photo");
         if (ask) {
           const label = ask.label.split(": ").pop().replace(/[?.]+$/, ""), options = optionsFor(ask);
           pending.set(visit.id, { kind: "ask", label, options, until });
-          return whatsapp.send(msg.from, [hello, askBack(`I could not match that to the checklist. ${label}?`, options)].filter(Boolean).join("\n\n"));
+          return askChoices(msg.from, hello, `I could not match that to the checklist. ${label}?`, options);
         }
       }
       return whatsapp.send(msg.from, messageReply({ before, after: data.result, file, text, repeat, hello, more }));

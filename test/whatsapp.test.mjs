@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHmac, createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import { readFileSync } from "node:fs";
-import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply, messageReply, greeting, bookingLines } from "../core/whatsapp.mjs";
+import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply, messageReply, greeting, bookingLines, choiceMessage } from "../core/whatsapp.mjs";
 import { fakePhoto } from "./fake.mjs";
 import { startApp, until } from "./helpers.mjs";
 
@@ -200,5 +200,27 @@ test("an answer or a photo that cannot be placed is asked back with numbered cho
     assert.deepEqual([plan.has, /^[a-f0-9]{20}\.jpg$/.test(plan.photo)], [false, true]);
     const data = (await t.call(`/api/visits/${made.data.id}`)).data;
     assert.equal(Object.values(data.result.slots).find((slot) => slot.label === "Roof: Roof surfaces").state, "filled");
+  } finally { await t.close(); }
+});
+
+test("questions go out as buttons to tap where WhatsApp takes them, and a tapped button is the answer", async () => {
+  // up to three answers are buttons, more are a list; long labels are cut for the button and kept whole below it
+  const two = choiceMessage("Which one is it?", [{ label: "Roof surfaces" }, { label: "None of these" }]).interactive;
+  assert.deepEqual([two.type, two.action.buttons.map((b) => [b.reply.id, b.reply.title])], ["button", [["opt:1", "Roof surfaces"], ["opt:2", "None of these"]]]);
+  const five = choiceMessage("How big?", ["< 5 kWp", "5-7 kWp", "7-10 kWp", "10-15 kWp", "As much as possible on the whole roof"].map((label) => ({ label }))).interactive;
+  assert.deepEqual([five.type, five.action.sections[0].rows.length, five.action.sections[0].rows[4]], ["list", 5, { id: "opt:5", title: "As much as possible on…", description: "As much as possible on the whole roof" }]);
+
+  const texts = [], asked = [];
+  const whatsapp = { send: async (to, text) => { texts.push(text); return { sent: true }; }, sendChoices: async (to, text, options) => { asked.push([text, options.map((o) => o.label)]); return { sent: true }; }, fetchMedia: async () => null };
+  const t = await startApp({ whatsapp, webhookSecret: "k" });
+  try {
+    await t.call("/api/bookings", { method: "POST", json: { name: "Peter", phone: "+49 170 7654321" } });
+    const inbound = (message) => t.call("/webhooks/inbound?key=k", { method: "POST", body: JSON.stringify({ channel: "whatsapp", from: "491707654321", profile: { name: "Peter" }, ...message }), headers: { "content-type": "application/json" } });
+    await inbound({ message_type: "text", text: "Saturday works for us", message_uuid: "c-1" });
+    await until(() => asked.length === 1);
+    assert.deepEqual(asked[0], ["I could not match that to the checklist. Tile type?", ["Pantile", "Flat tile"]]);
+    await inbound({ message_type: "reply", reply: { id: "opt:2", title: "Flat tile" }, message_uuid: "c-2" });
+    await until(() => texts.length === 2);
+    assert.equal(texts[1].split("\n")[0], "✅ Tile type: Flat tile");
   } finally { await t.close(); }
 });
