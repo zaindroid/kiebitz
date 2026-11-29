@@ -645,6 +645,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       // the checklist rules are plain code; the installer view uses the same file to apply them offline
       if (url.pathname === "/lib/checklist.mjs") return send(res, 200, readFileSync(join(ROOT, "core", "checklist.mjs")), TYPES[".mjs"]);
       if (url.pathname === "/lib/plan.mjs") return send(res, 200, readFileSync(join(ROOT, "twin", "plan.mjs")), TYPES[".mjs"]); // the page warps the photo with the same code
+      if (url.pathname === "/lib/walls.mjs") return send(res, 200, readFileSync(join(ROOT, "twin", "walls.mjs")), TYPES[".mjs"]); // which plan.mjs imports
       let rel;
       try { rel = url.pathname === "/" ? "start.html" : decodeURIComponent(url.pathname.slice(1)); } catch { return send(res, 400, "Bad request", "text/plain; charset=utf-8"); }
       const base = resolve(publicDir), file = resolve(base, rel);
