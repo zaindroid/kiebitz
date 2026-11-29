@@ -10,7 +10,7 @@ import { runLive } from "./core/live.mjs";
 import { createStore, transcriptOf, parseLines } from "./core/store.mjs";
 import { createListener } from "./core/listen.mjs";
 import { createSpeaker } from "./core/speak.mjs";
-import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply, messageReply, messageFacts, unfitMessage, greeting, bookingLines, nextThings, askBack, pickOption } from "./core/whatsapp.mjs";
+import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply, messageReply, messageFacts, unfitMessage, greeting, bookingLines, nextThings, askBack, pickOption, meantOption } from "./core/whatsapp.mjs";
 import { sniff } from "./core/uploads.mjs";
 import { createLinks, createVerifier } from "./core/homeowner.mjs";
 import { createHash } from "node:crypto";
@@ -250,9 +250,19 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       if (file && /floor ?plan|grundriss/i.test(text) && wantPlan(visit.id).length && keepAsPlan(visit.id, file)) { did = "✅ Floor plan"; file = null; } // the caption says what it is
     }
     // answer with what this message did; when it could not be placed, ask back with a few numbered choices
-    engine.touch(visit.id).then(() => {
-      const data = engine.peek(visit.id);
+    engine.touch(visit.id).then(async () => {
+      let data = engine.peek(visit.id);
       if (!data) return null;
+      // words that filled nothing are read once more, generously, against the questions that are open
+      if (!file && !did && text && !/^\s*(list|status|what is missing|\?)\s*$/i.test(text) && !messageFacts({ before, after: data.result }).noted.length) {
+        const asks = nextThings(data.result, 12).filter((b) => b.kind !== "photo").slice(0, 5).map((b) => ({ label: b.label.split(": ").pop().replace(/[?.]+$/, ""), options: optionsFor(b) }));
+        const meant = await meantOption({ text, asks, decide, info: { visit: visit.id } }).catch(() => null);
+        if (meant) {
+          store.addLines(visit.id, [{ speaker: sender, text: `${meant.ask.label}: ${meant.option.label}.` }], { kind: "message", origin: "whatsapp", extra: { sentAt: at } });
+          await engine.touch(visit.id);
+          data = engine.peek(visit.id) || data;
+        }
+      }
       const first = !greeted; // their first message: say who is answering
       if (first) store.update(visit.id, { greetedAt: new Date().toISOString() });
       const open = data.result.verdict.blockers.map((b) => b.id).join(","), repeat = !first && listed.get(visit.id) === open;

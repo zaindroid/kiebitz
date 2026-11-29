@@ -153,9 +153,14 @@ export function nextThings(result, max = 4, more = []) {
   const blockers = result.verdict.blockers || [];
   const shots = blockers.filter((b) => b.kind === "photo").sort((a, b) => rank(EASY_PHOTOS)(a) - rank(EASY_PHOTOS)(b));
   const asks = blockers.filter((b) => b.kind !== "photo" && !NOT_ASKED.some((re) => re.test(b.label))).sort((a, b) => rank(EASY_ASKS)(a) - rank(EASY_ASKS)(b));
-  return [...shots.slice(0, 2), ...more, ...shots.slice(2), ...asks].slice(0, max);
+  // a mix: a photo, the extra things, another photo, then questions, so a short list shows both kinds
+  const photos = [...shots.slice(0, 1), ...more, ...shots.slice(1)], half = Math.ceil(max / 2);
+  const take = Math.max(half, max - asks.length);
+  return [...photos.slice(0, take), ...asks.slice(0, max - Math.min(take, photos.length)), ...photos.slice(take)].slice(0, max);
 }
-const boxLine = (b) => (b.kind === "photo" ? `☐ Photo: ${shortName(b)}` : `☐ ${shortName(b)}?`);
+// A few checklist questions, put the way one would ask a customer.
+const PLAINLY = [[/desired system size/i, "How big should the system be (in kWp)"], [/competing offer/i, "Have you received another offer"], [/smart energy management/i, "Do you want smart energy management"]];
+const boxLine = (b) => (b.kind === "photo" ? `☐ Photo: ${shortName(b)}` : `☐ ${PLAINLY.find(([re]) => re.test(b.label))?.[1] || shortName(b)}?`);
 
 /** What to send next, as a short checklist: a few open boxes, never the whole list. */
 export function missingReply(result, max = 4, more = []) {
@@ -182,6 +187,27 @@ export function bookingLines({ name = "", answers = {}, notes = "" } = {}) {
   }
   for (const text of String(notes || "").split(/\n+/).map((t) => t.trim()).filter(Boolean).slice(0, 40)) lines.push({ speaker: who, text: text.slice(0, 2000) });
   return lines;
+}
+
+/**
+ * A message in the customer's own words, read generously: which fixed answer of which open question does
+ * it mean? `asks` is [{label, options: [{label}]}]. One request to the decision model; an answer is taken
+ * from 0.5. Returns {ask, option} or null.
+ */
+export async function meantOption({ text, asks, decide, info = {} }) {
+  const withOptions = asks.filter((a) => a.options?.length);
+  if (!text || !withOptions.length || !decide) return null;
+  const questions = Object.fromEntries(withOptions.map((a, i) => [`q${i}`, { type: "choice",
+    instructions: `A customer wrote this message to their installer on WhatsApp. Does it answer the question "${a.label}?" Choose the answer it means, also when it is worded loosely or gives a number that falls into a range.`,
+    criteria: { ...Object.fromEntries(a.options.map((o, k) => [`o${k}`, o.label])), none: "The message does not answer this question." } }]));
+  const answers = await decide([{ type: "text", text: `The customer's message:\n\n${text}` }], questions, { ...info, pass: "whatsapp" });
+  let best = null;
+  withOptions.forEach((ask, i) => {
+    const [id, p = 0] = Object.entries(answers[`q${i}`]?.probabilities || {}).sort((a, b) => b[1] - a[1])[0] || [];
+    const option = /^o\d+$/.test(id || "") ? ask.options[Number(id.slice(1))] : null;
+    if (option && p >= 0.5 && (!best || p > best.p)) best = { ask, option, p };
+  });
+  return best;
 }
 
 /** A question back to the sender. With options they are numbered, to be answered with the number; without, a plain answer is asked for. */
