@@ -41,6 +41,13 @@ const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 // Runs inside the same scope as the kit's runtime, after it. Adds the marker, hazards and host notifications.
 const additions = String.raw`
 // ---- Kiebitz additions ----
+// the slide buttons: a tenth of the view's distance per tap
+stage.querySelector(".ov-tools")?.addEventListener("click", (event) => {
+  const b = event.target.closest("[data-pan]");
+  if (!b) return;
+  const s = now().dist * 0.1, side = b.dataset.pan;
+  call("pan", { right: side === "left" ? -s : side === "right" ? s : 0, up: side === "up" ? s : side === "down" ? -s : 0 });
+});
 const ov = { at: null, heading: null, hazards: [], el: document.createElement("div") };
 ov.el.className = "ov-marker";
 ov.el.innerHTML = '<span class="ov-cone"></span><span class="ov-dot"></span><span class="ov-label"></span>';
@@ -157,6 +164,15 @@ html,body{height:100%;margin:0;background:transparent;overflow:hidden}
 .fk-stage{display:block;height:100%}
 .fk-view{height:100%;min-height:0;border:0;border-radius:0;background:var(--ov-bg,#f3f3ef)}
 .fk-steps,.ov-stubs{display:none!important}
+.fk-view{position:relative}
+.fk-tags .fk-tag:first-child,.fk-tag .fk-num{display:none}
+.ov-tools{position:absolute;left:8px;right:8px;bottom:8px;z-index:5;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;pointer-events:none}
+.ov-group{display:flex;gap:2px;padding:3px;border-radius:12px;background:rgba(255,255,255,.92);box-shadow:0 1px 4px rgba(0,0,0,.18);pointer-events:auto}
+.ov-tools button{min-width:36px;height:36px;padding:0 6px;border:0;border-radius:9px;background:transparent;color:#1e2229;font:600 17px/1 system-ui,sans-serif;cursor:pointer;touch-action:manipulation}
+.ov-tools button.ov-word{font-size:12px;padding:0 9px}
+.ov-tools button:hover,.ov-tools button:active{background:#e0f7ff;color:#004d61}
+.ov-tools button:focus-visible{outline:2px solid #007f9c;outline-offset:1px}
+@media (max-width:520px){.ov-tools{left:4px;right:4px;bottom:4px;gap:4px}.ov-group{padding:2px;border-radius:10px}.ov-tools button{min-width:30px;height:30px;font-size:15px;padding:0 4px}.ov-tools button.ov-word{font-size:11px;padding:0 6px}}
 .ov-marker{position:absolute;left:0;top:0;width:0;height:0;will-change:transform;z-index:2}
 .ov-dot{position:absolute;left:-8px;top:-8px;width:16px;height:16px;border-radius:50%;background:#1c6dd0;border:3px solid #fff;box-shadow:0 0 0 2px rgba(28,109,208,.35),0 0 0 9px rgba(28,109,208,.14)}
 .ov-cone{position:absolute;left:-13px;top:-34px;width:0;height:0;border-left:13px solid transparent;border-right:13px solid transparent;border-bottom:30px solid rgba(28,109,208,.38);transform-origin:13px 34px}
@@ -175,7 +191,7 @@ const guard = `window.addEventListener("message", (event) => { if (event.origin 
 const script = [guard, scoped("mesh.mjs", "meshOf, rayHit"), scoped("tools.mjs", "toolList, toOpenAI, toAnthropic"), src("runtime.js"), additions].join("\n");
 
 // The kit's runtime looks these elements up, so they exist but are never shown.
-const stubs = `<div class="ov-stubs" hidden><span data-name></span><span data-role></span><span data-readout></span><span data-status></span><div class="fk-tools"></div><form class="fk-ask"><input type="text"><span data-reply></span><button type="button" data-mic></button></form></div>`;
+const stubs = `<div class="ov-stubs" hidden><span data-name></span><span data-role></span><span data-readout></span><span data-status></span><form class="fk-ask"><input type="text"><span data-reply></span><button type="button" data-mic></button></form></div>`;
 const steps = `<div class="fk-steps" hidden><button type="button" data-step-prev></button><div><span data-step-count></span><span data-step-title></span><div data-step-text></div></div><button type="button" data-step-next></button><div data-step-dots></div></div>`;
 
 const data = `window.__FIGURE__=${embed(fig)};`, code = `(() => {\n${script}\n})();`;
@@ -189,7 +205,13 @@ const html = `<!doctype html>
 </head>
 <body>
 <div class="fk-stage" tabindex="0" role="group" aria-label="${esc(fig.title)}: 3D model with ${fig.parts.length} labelled parts.">
-<div class="fk-view"><canvas aria-hidden="true"></canvas><svg class="fk-flows" aria-hidden="true"></svg><div class="fk-tags" aria-hidden="true"></div><div class="fk-plan"></div>${steps}</div>
+<div class="fk-view"><div class="fk-tools ov-tools" role="toolbar" aria-label="Move the view">
+<div class="ov-group"><button type="button" data-act="left" aria-label="Turn left" title="Turn left">&#x21BA;</button><button type="button" data-act="right" aria-label="Turn right" title="Turn right">&#x21BB;</button></div>
+<div class="ov-group"><button type="button" data-act="up" aria-label="Tilt up" title="Tilt up">&#x2B06;&#xFE0E;</button><button type="button" data-act="down" aria-label="Tilt down" title="Tilt down">&#x2B07;&#xFE0E;</button></div>
+<div class="ov-group"><button type="button" data-act="in" aria-label="Zoom in" title="Zoom in">+</button><button type="button" data-act="out" aria-label="Zoom out" title="Zoom out">&#x2212;</button></div>
+<div class="ov-group"><button type="button" data-pan="left" aria-label="Move left" title="Move left">&#x25C0;&#xFE0E;</button><button type="button" data-pan="up" aria-label="Move back" title="Move back">&#x25B2;&#xFE0E;</button><button type="button" data-pan="down" aria-label="Move forward" title="Move forward">&#x25BC;&#xFE0E;</button><button type="button" data-pan="right" aria-label="Move right" title="Move right">&#x25B6;&#xFE0E;</button></div>
+<div class="ov-group"><button type="button" data-act="view-top" class="ov-word" title="Seen from above">Top</button><button type="button" data-act="view-3d" class="ov-word" title="Seen at an angle">3D</button><button type="button" data-act="reset" class="ov-word" title="Back to the start">Reset</button></div>
+</div><canvas aria-hidden="true"></canvas><svg class="fk-flows" aria-hidden="true"></svg><div class="fk-tags" aria-hidden="true"></div><div class="fk-plan"></div>${steps}</div>
 ${stubs}
 </div>
 <script>${data}</script>

@@ -8,6 +8,7 @@
 //
 // Everything except vectorise() is plain code without Node or browser APIs, so the page imports this
 // same file for the warp. The SVG is never put into a page: only numbers are read out of it.
+import { wallsFor, cleanOutline } from "./walls.mjs";
 
 // ---- 2. warp ----
 /** Solves the 8 unknowns of the homography that maps the four `from` points onto the four `to` points. */
@@ -294,6 +295,8 @@ export function findRooms(traced) {
 }
 
 const LOOKS = ["blue", "green", "yellow", "red", "metal", "light"];
+// floors in quiet colours, so the walls read as the house; one per room in turn
+const FLOORS = ["#d9e4f2", "#dcebdc", "#f1e7c9", "#efd9d3", "#e1e4ea", "#e9e5da"];
 /**
  * Rooms -> a figure for build-twin.mjs: one low prism per room on a base slab. `widthMetres` is how wide
  * the plan is in reality; `labels` are names read off the plan, each with a point in the flat picture
@@ -303,15 +306,19 @@ export function planFigure({ width, height, rooms, widthMetres = 10, labels = []
   if (!rooms.length) throw Object.assign(new Error("No rooms were found in this plan."), { status: 422, plain: true });
   const k = widthMetres / width, r2 = (v) => +(v * k).toFixed(2);
   const used = new Set();
-  const parts = rooms.map((poly, i) => {
+  const parts = rooms.map((poly) => cleanOutline(poly, 0.3 / k)).map((poly, i) => { // 30 cm, in the units of the plan
     const label = labels.find((l) => !used.has(l) && inside([l.x * width, l.y * height], poly));
     if (label) used.add(label);
     const name = String(names[i] || label?.name || `Room ${i + 1}`).replace(/[<>]/g, "").slice(0, 40), c = centre(poly);
-    return { id: `room-${i + 1}`, name, size: `${(area(poly) * k * k).toFixed(1)} m2`, role: `${(area(poly) * k * k).toFixed(1)} m2`, labelAt: { x: r2(c[0]), y: r2(c[1]), z: 0.45 },
-      solids: [{ shape: "prism", points: poly.map(([x, y]) => [r2(x), r2(y)]), z: 0.1, h: 0.3, look: LOOKS[i % LOOKS.length] }] };
+    // the first solid is the floor: the rest of the app finds the room by it
+    return { id: `room-${i + 1}`, name, size: `${(area(poly) * k * k).toFixed(1)} m2`, role: `${(area(poly) * k * k).toFixed(1)} m2`, labelAt: { x: r2(c[0]), y: r2(c[1]), z: 1.3 },
+      solids: [{ shape: "prism", points: poly.map(([x, y]) => [r2(x), r2(y)]), z: 0.1, h: 0.04, color: FLOORS[i % FLOORS.length] }] };
   });
+  // walls, doors and windows around the rooms, at German standard sizes
+  const walls = wallsFor(parts.map((p) => ({ id: p.id, name: p.name, points: p.solids[0].points })));
+  for (const p of parts) p.solids.push(...walls.byRoom[p.id]);
   parts.unshift({ id: "base", name: "Plan", role: "The outline of the plan.", ghost: true, solids: [{ shape: "box", x: 0, y: 0, z: 0, w: r2(width), d: r2(height), h: 0.1, look: "base" }] });
-  return { title, units: "m", parts };
+  return { title, units: "m", parts, view: { rotate: -35, tilt: 50 }, openings: { doors: walls.doors, windows: walls.windows } };
 }
 
 /**
@@ -375,3 +382,4 @@ export function createVectoriser({ baseUrl, apiKey, model = "espresso", cacheDir
   }
   return { vectorise, stats };
 }
+
