@@ -233,6 +233,10 @@ try {
   say("## Visits");
   route("GET", "/api/health", "Is the server up. Open without the access key.", { res: health });
   route("GET", "/api/visits", "All visits. The three recorded visits (`seeded`) come first.", { res: list });
+  route("POST", "/api/bookings", "A booking from the website where the customer booked. It opens a visit, brings what the customer already answered there, and greets them on WhatsApp with what they can send before the visit.",
+    { request: "`{name, phone?, job?, answers?: {question: answer}, notes?, greet?: false}`. Answers and notes are read like lines of conversation; their evidence has `origin: \"booking\"`.",
+      res: need(await call("POST", "/api/bookings", { json: { name: "Anna Example", phone: "+49 170 0000001", job: "Heat pump", answers: { "Roof tiles": "Pantiles" }, notes: "The building is not listed." } }), 201, "booking"),
+      note: "`greeted` says whether the WhatsApp greeting went out. The customer's first own message is greeted instead when it did not." });
   route("POST", "/api/visits", "A new, empty visit.", { request: "`{name?, phone?}`. The phone number links WhatsApp messages and the homeowner's code to this visit.", res: made });
   route("GET", "/api/visits/<id>", "The visit as it stands: the template, the conversation, and the result. The first call for a visit waits up to 3 seconds for free-text values; if they take longer the answer goes out without them and they follow as an event.",
     { res: empty, show: { id: visit.id, name: visit.name, version: visit.version, seconds: visit.seconds, sources: visit.sources, phone: visit.phone,

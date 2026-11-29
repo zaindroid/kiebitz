@@ -148,6 +148,27 @@ export function missingReply(result, max = 4) {
   return [block("Photos still needed", shots), block("Still to answer", said)].filter(Boolean).join("\n\n").slice(0, 900);
 }
 
+/**
+ * The first message to a customer: who is writing, what this chat is for, and what they can already send
+ * before the visit. Sent when the booking arrives, or as the answer to their first message.
+ */
+export function greeting(name, result) {
+  const hello = `Hello${name ? ` ${String(name).trim().split(/\s+/)[0]}` : ""}, this is the assistant of your installer.`;
+  if (result.verdict.ready) return `${hello} Everything needed for the visit is already in. Thank you.`;
+  return [`${hello} You can send photos and answers here before the visit, so the visit itself is short. One at a time is easiest.`, missingReply(result, 5), "Send *list* at any time to see what is left."].join("\n\n").slice(0, 1400);
+}
+
+/** The lines a booking brings: its answers as "Question: answer", and its free notes sentence by sentence. */
+export function bookingLines({ name = "", answers = {}, notes = "" } = {}) {
+  const who = String(name || "Customer").slice(0, 40), lines = [];
+  for (const [question, answer] of Object.entries(answers && typeof answers === "object" ? answers : {}).slice(0, 80)) {
+    const q = String(question).replace(/[?:.\s]+$/, "").slice(0, 200), a = String(answer ?? "").trim().slice(0, 500);
+    if (q && a) lines.push({ speaker: who, text: `${q}: ${a}${/[.!?]$/.test(a) ? "" : "."}` });
+  }
+  for (const text of String(notes || "").split(/\n+/).map((t) => t.trim()).filter(Boolean).slice(0, 40)) lines.push({ speaker: who, text: text.slice(0, 2000) });
+  return lines;
+}
+
 /** The message to the sender when the installer has marked a photo as not right. */
 export const unfitMessage = (slotLabel, reason) => `The photo you sent${slotLabel ? ` for *${shortName({ label: slotLabel })}*` : ""} cannot be used: ${String(reason || "it does not show what is needed").replace(/[.\s]+$/, "")}. Please send it again.`;
 
@@ -164,7 +185,7 @@ export function messageFacts({ before = null, after, file = null }) {
  * answer was noted), then what is still missing. The full list is sent when it has changed or when the
  * person asks for it with "list"; otherwise one line with the counts, so the same text is not sent twice.
  */
-export function messageReply({ before = null, after, file = null, text = "", repeat = false }) {
+export function messageReply({ before = null, after, file = null, text = "", repeat = false, hello = "" }) {
   const v = after.verdict, head = [], asked = /^\s*(list|status|what is missing|\?)\s*$/i.test(text);
   if (file) {
     const slot = Object.values(after.slots || {}).find((s) => s.photos.some((p) => p.file === file));
@@ -181,5 +202,5 @@ export function messageReply({ before = null, after, file = null, text = "", rep
   const tail = v.ready ? "Nothing is missing for this visit now."
     : repeat && !asked ? `Still open: ${count(shots, "photo", "photos")} and ${count(said, "answer", "answers")}. Send *list* to see them.`
       : missingReply(after);
-  return [head.join("\n"), tail].filter(Boolean).join("\n\n").slice(0, 1200);
+  return [hello, head.join("\n"), tail].filter(Boolean).join("\n\n").slice(0, 1400);
 }

@@ -10,7 +10,7 @@ import { runLive } from "./core/live.mjs";
 import { createStore, transcriptOf, parseLines } from "./core/store.mjs";
 import { createListener } from "./core/listen.mjs";
 import { createSpeaker } from "./core/speak.mjs";
-import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply, messageReply, messageFacts, unfitMessage } from "./core/whatsapp.mjs";
+import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply, messageReply, messageFacts, unfitMessage, greeting, bookingLines } from "./core/whatsapp.mjs";
 import { sniff } from "./core/uploads.mjs";
 import { createLinks, createVerifier } from "./core/homeowner.mjs";
 import { createHash } from "node:crypto";
@@ -205,6 +205,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     const mediaUrl = msg.message_type === "image" ? msg.image?.url : msg.message_type === "audio" ? msg.audio?.url : null;
     const media = mediaUrl && whatsapp ? await whatsapp.fetchMedia(mediaUrl, msg.message_type === "image" ? LIMITS.photo : LIMITS.audio) : null;
     const text = msg.message_type === "text" ? String(msg.text ?? "") : String(msg.image?.caption ?? "");
+    const greeted = !!visit.greetedAt || visit.sources.some((x) => /^whatsapp/.test(x.origin || ""));
     const before = (engine.peek(visit.id) || await engine.get(visit.id).catch(() => null))?.result || null, had = new Set(visit.sources.map((x) => x.id));
     const added = await takeMessage(visit.id, { sender, at, text: text.trim(), media, uuid });
     if (!added.messages && !added.photos && !added.voice) return { ignored: true };
@@ -214,10 +215,12 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     engine.touch(visit.id).then(() => {
       const data = engine.peek(visit.id);
       if (!data) return null;
-      const open = data.result.verdict.blockers.map((b) => b.id).join(","), repeat = listed.get(visit.id) === open;
+      const first = !greeted; // their first message: say who is answering, and show the whole list
+      if (first) store.update(visit.id, { greetedAt: new Date().toISOString() });
+      const open = data.result.verdict.blockers.map((b) => b.id).join(","), repeat = !first && listed.get(visit.id) === open;
       listed.set(visit.id, open);
       notify(visit.id, { source: "whatsapp", sender, kind: file ? "photo" : added.voice ? "voice" : "text", text: text.trim().slice(0, 200), file, ...messageFacts({ before, after: data.result, file }) });
-      return whatsapp ? whatsapp.send(msg.from, messageReply({ before, after: data.result, file, text: text.trim(), repeat })) : null;
+      return whatsapp ? whatsapp.send(msg.from, messageReply({ before, after: data.result, file, text: text.trim(), repeat, hello: first ? `Hello ${sender.split(/\s+/)[0]}, this is the assistant of your installer. Send photos and answers here before the visit.` : "" })) : null;
     }).catch((error) => console.error(error.message || error));
     return { ok: true, visit: visit.id, ...added };
   }
@@ -258,6 +261,23 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const json = await readJson(req);
       const visit = store.create({ name: json.name, phone: json.phone });
       send(res, 201, { id: visit.id, name: visit.name });
+    }],
+    // a booking from the website where the customer booked: it opens the visit, brings what the customer
+    // already answered there, and greets them on WhatsApp with what they can send before the visit
+    ["POST", /^\/api\/bookings$/, async (req, res) => {
+      const json = await readJson(req), name = String(json.name || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 60);
+      const job = String(json.job || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 40);
+      const visit = store.create({ name: [job, name].filter(Boolean).join(", ") || "Booked visit", phone: json.phone });
+      const lines = bookingLines({ name, answers: json.answers, notes: json.notes });
+      if (lines.length) store.addLines(visit.id, lines, { origin: "booking" });
+      store.update(visit.id, { customer: name || null });
+      let greeted = false;
+      if (visit.phone && whatsapp && json.greet !== false) {
+        const data = await engine.get(visit.id);
+        greeted = !!(await whatsapp.send(visit.phone, greeting(name, data.result)).catch((error) => { quiet(error); return null; }))?.sent;
+        if (greeted) { store.update(visit.id, { greetedAt: new Date().toISOString() }); listed.set(visit.id, data.result.verdict.blockers.map((b) => b.id).join(",")); }
+      } else engine.touch(visit.id);
+      send(res, 201, { id: visit.id, name: visit.name, lines: lines.length, greeted });
     }],
     ["GET", /^\/api\/visits\/([a-z0-9-]+)$/, async (req, res, [id]) => send(res, 200, await engine.get(id))],
     ["POST", /^\/api\/visits\/([a-z0-9-]+)\/text$/, async (req, res, [id]) => {

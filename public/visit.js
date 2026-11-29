@@ -318,10 +318,13 @@ const shownResult = () => withLocal(data.template, data.result, mine(), visibili
 
 const short = (label) => clean(label).split(": ").pop();
 /** What is in already: [id, label, value] for each filled answer and each photo slot that has its photo. */
+// Where an answer came from: the booking website, WhatsApp before the visit, or the visit itself.
+const SOURCES = { booking: "Booking", whatsapp: "WhatsApp", site: "On site" };
+const sourceOf = (evidence) => (evidence?.origin === "booking" ? "booking" : evidence?.message || /^whatsapp/.test(evidence?.origin || "") ? "whatsapp" : "site");
 function captured(result) {
   const rows = [];
-  for (const t of Object.values(result.tasks || {})) if (!t.hidden && t.state === "filled") rows.push([t.id, short(t.label), String(t.valueLabel ?? t.value ?? "")]);
-  for (const s of Object.values(result.slots || {})) if (!s.hidden && s.state === "filled") rows.push([s.id, short(s.label), "Photo"]);
+  for (const t of Object.values(result.tasks || {})) if (!t.hidden && t.state === "filled") rows.push([t.id, short(t.label), String(t.valueLabel ?? t.value ?? ""), sourceOf(t.evidence?.[0])]);
+  for (const s of Object.values(result.slots || {})) if (!s.hidden && s.state === "filled") rows.push([s.id, short(s.label), "Photo", sourceOf(s.photos.filter((p) => p.usable).at(-1))]);
   return rows;
 }
 // The line under the title: the room and the heading when the phone knows them, else how much is open.
@@ -480,12 +483,19 @@ function draw() {
   const fresh = new Set();
   for (const [id] of done) if (!order.has(id)) { order.set(id, opened ? ++seen : 0); if (opened) fresh.add(id); }
   const rows = [...done].sort((a, b) => order.get(b[0]) - order.get(a[0]));
-  const gotRow = ([id, label, value]) => el("div", { class: fresh.has(id) ? "flash" : "" }, el("span", { class: "tick" }, icon("check", 12)), el("span", { class: "grow", text: label }), el("span", { class: "val" }, el("span", { text: value })));
+  const lacking = [...(v.conflicts || []).map((c) => ({ id: `clash:${c.id}:${c.kind || "said"}`, glyph: "close", label: `${clean(c.label).replace(/\s*\(.*\)$/, "")}: two values do not match`, bad: true })),
+    ...asks.map((t) => ({ id: t.id, glyph: "chat", label: t.label, note: t.task?.state === "unclear" ? "unclear" : "" })), ...shots.map((t) => ({ id: t.id, glyph: "camera", label: t.label, note: "photo" }))];
+  const gotRow = ([id, label, value, source]) => el("div", { class: fresh.has(id) ? "flash" : "" }, el("span", { class: "tick" }, icon("check", 12)),
+    el("span", { class: "grow" }, el("span", { class: "said-what", text: label }), el("span", { class: "said-value", text: value })), el("span", { class: `src ${source}`, text: SOURCES[source] }));
+  // where it all came from: before the visit (booking, WhatsApp) and on site
+  const from = (source) => done.filter((row) => row[3] === source).length;
+  $("sources").replaceChildren(...["booking", "whatsapp", "site"].map((source) => el("div", { class: source }, el("b", { text: String(from(source)) }), el("span", { text: SOURCES[source] }))));
+  $("before").textContent = !done.length ? "Nothing is in yet. Tap the microphone and talk; the list fills itself."
+    : from("booking") + from("whatsapp") ? `${from("booking") + from("whatsapp")} of ${done.length + lacking.length} came in before the visit. ${lacking.length ? `${lacking.length} still to get here.` : "Nothing is left to get."}`
+      : `${lacking.length ? `${lacking.length} still to get.` : "Nothing is left to get."}`;
   $("got-count").textContent = String(done.length);
   $("got").replaceChildren(...(rows.length ? [...rows.slice(0, 8).map(gotRow), rows.length > 8 ? el("details", null, el("summary", { text: `Show all ${rows.length}` }), rows.slice(8).map(gotRow)) : ""]
     : [el("div", { class: "empty", text: "Nothing yet. Tap the microphone and start talking." })]));
-  const lacking = [...(v.conflicts || []).map((c) => ({ id: `clash:${c.id}:${c.kind || "said"}`, glyph: "close", label: `${clean(c.label).replace(/\s*\(.*\)$/, "")}: two values do not match`, bad: true })),
-    ...asks.map((t) => ({ id: t.id, glyph: "chat", label: t.label, note: t.task?.state === "unclear" ? "unclear" : "" })), ...shots.map((t) => ({ id: t.id, glyph: "camera", label: t.label, note: "photo" }))];
   $("missing-count").textContent = String(lacking.length);
   $("missing").replaceChildren(...(lacking.length ? lacking.map((m) => el("button", { type: "button", class: m.bad ? "bad" : "", onclick: () => pick(m.id) },
     el("span", { class: "cross" }, icon("close", 12)), el("span", { class: "grow", text: m.label }), el("span", { class: "val" }, el("span", { text: m.note || (m.glyph === "camera" ? "photo" : "") }), icon("chevron", 16))))

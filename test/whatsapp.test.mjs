@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHmac, createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import { readFileSync } from "node:fs";
-import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply, messageReply } from "../core/whatsapp.mjs";
+import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply, messageReply, greeting, bookingLines } from "../core/whatsapp.mjs";
 import { fakePhoto } from "./fake.mjs";
 import { startApp, until } from "./helpers.mjs";
 
@@ -83,7 +83,7 @@ test("server: a signed inbound message from a linked number fills the item and g
     const data = await until(async () => { const d = (await t.call(`/api/visits/${id}`)).data; return d.result.tasks.tile.state === "filled" && d; });
     assert.deepEqual([data.result.tasks.tile.valueLabel, data.result.tasks.tile.evidence[0].speaker, data.result.tasks.tile.evidence[0].message], ["Pantile", "Peter", true]);
     await until(() => replies.length === 1);
-    assert.deepEqual(replies[0], ["491701234567", "Noted: *Tile type* is Pantile.\n\n*Photos still needed (1)*\n- Roof surfaces"]);
+    assert.deepEqual(replies[0], ["491701234567", "Hello Peter, this is the assistant of your installer. Send photos and answers here before the visit.\n\nNoted: *Tile type* is Pantile.\n\n*Photos still needed (1)*\n- Roof surfaces"]);
 
     // an image, proved by the shared secret in the address instead of a signature
     const image = JSON.stringify({ channel: "whatsapp", message_type: "image", from: "491701234567", image: { url: "https://api.nexmo.com/v1/files/abc" }, message_uuid: "m-2" });
@@ -147,4 +147,30 @@ test("signatures, shared secret and the reply text", () => {
   assert.equal(messageReply({ before: after, after, file: "dark.jpg", repeat: true }).split("\n")[0], "That photo could not be used: Too dark. Please send it again.");
   assert.equal(messageReply({ before: after, after, file: "cat.jpg", repeat: true }).split("\n")[0], "Photo received. It does not show anything that is still needed.");
   assert.equal(messageReply({ before: after, after: { ...after, verdict: { ready: true, blockers: [] } }, file: "a.jpg" }), "Photo saved for *Roof surfaces*. Thank you.\n\nNothing is missing for this visit now.");
+});
+
+test("a booking opens the visit with what the customer answered there, and greets them on WhatsApp with what is left", async () => {
+  assert.deepEqual(bookingLines({ name: "Peter Example", answers: { "Tile type?": "Pantile", Empty: " " }, notes: "We own the house.\nIt is detached." }),
+    [{ speaker: "Peter Example", text: "Tile type: Pantile." }, { speaker: "Peter Example", text: "We own the house." }, { speaker: "Peter Example", text: "It is detached." }]);
+  assert.equal(greeting("Peter Example", { verdict: { ready: false, blockers: [{ label: "Roof: Roof surfaces", kind: "photo" }] } }),
+    "Hello Peter, this is the assistant of your installer. You can send photos and answers here before the visit, so the visit itself is short. One at a time is easiest.\n\n*Photos still needed (1)*\n- Roof surfaces\n\nSend *list* at any time to see what is left.");
+  const replies = [];
+  const whatsapp = { send: async (to, text) => { replies.push([to, text]); return { sent: true }; }, fetchMedia: async () => null };
+  const t = await startApp({ whatsapp, webhookSecret: "url-secret" });
+  try {
+    const made = await t.call("/api/bookings", { method: "POST", json: { name: "Peter Example", phone: "+49 170 7654321", job: "Solar PV", answers: { "Tile type": "The roof is pantile" } } });
+    assert.deepEqual([made.status, made.data.name, made.data.lines, made.data.greeted], [201, "Solar PV, Peter Example", 1, true]);
+    assert.equal(replies[0][0], "+491707654321");
+    assert.match(replies[0][1], /^Hello Peter, this is the assistant of your installer\. You can send photos/);
+    const data = (await t.call(`/api/visits/${made.data.id}`)).data;
+    assert.deepEqual([data.result.tasks.tile.valueLabel, data.result.tasks.tile.evidence[0].origin], ["Pantile", "booking"]);
+    // their first message is not greeted a second time
+    const text = JSON.stringify({ channel: "whatsapp", message_type: "text", from: "491707654321", text: "Hello", message_uuid: "b-1", profile: { name: "Peter" } });
+    await t.call("/webhooks/inbound?key=url-secret", { method: "POST", body: text, headers: { "content-type": "application/json" } });
+    await until(() => replies.length === 2);
+    assert.equal(/^Hello Peter/.test(replies[1][1]), false);
+    // a booking without a phone number is taken too, and nobody is written to
+    const quiet = await t.call("/api/bookings", { method: "POST", json: { name: "No Phone", notes: "The roof is pantile." } });
+    assert.deepEqual([quiet.status, quiet.data.greeted, replies.length], [201, false, 2]);
+  } finally { await t.close(); }
 });

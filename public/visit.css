@@ -283,3 +283,17 @@ label.btn.act:focus-within{outline:2px solid var(--primary);outline-offset:2px}
 .rows .flash{animation:flash 2s ease-out,drop .35s ease-out}
 @keyframes drop{from{opacity:0;transform:translateY(-14px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.rows .flash{animation:none}}
+
+/* where the answers came from */
+.came{display:flex;flex-direction:column;gap:8px}
+.came .note{margin:0}
+.sources{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.sources>div{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 12px;display:flex;flex-direction:column}
+.sources b{font:600 20px/26px var(--sans);color:var(--ink)}
+.sources span{font:600 11px/14px var(--sans);color:var(--muted)}
+.rows .grow{display:flex;flex-direction:column}
+.rows .said-value{font:500 11px/16px var(--mono);color:var(--muted)}
+.rows .said-value:empty{display:none}
+.src{flex:none;padding:3px 8px;border-radius:999px;font:600 10px/14px var(--sans);background:var(--soft);color:var(--muted);border:1px solid var(--line)}
+.src.booking{background:var(--primary-soft);color:var(--on-primary-soft);border-color:var(--primary-soft)}
+.src.whatsapp{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-bg)}

@@ -93,6 +93,23 @@ Response `200`:
 }
 ```
 
+### `POST /api/bookings`
+A booking from the website where the customer booked. It opens a visit, brings what the customer already answered there, and greets them on WhatsApp with what they can send before the visit.
+
+Request: `{name, phone?, job?, answers?: {question: answer}, notes?, greet?: false}`. Answers and notes are read like lines of conversation; their evidence has `origin: "booking"`.
+
+Response `201`:
+```json
+{
+ "id": "ac9484eb4f4d",
+ "name": "Heat pump, Anna Example",
+ "lines": 2,
+ "greeted": true
+}
+```
+
+`greeted` says whether the WhatsApp greeting went out. The customer's first own message is greeted instead when it did not.
+
 ### `POST /api/visits`
 A new, empty visit.
 
@@ -101,7 +118,7 @@ Request: `{name?, phone?}`. The phone number links WhatsApp messages and the hom
 Response `201`:
 ```json
 {
- "id": "e75e4af08599",
+ "id": "28387b9f7975",
  "name": "Example visit"
 }
 ```
@@ -112,7 +129,7 @@ The visit as it stands: the template, the conversation, and the result. The firs
 Response `200`:
 ```json
 {
- "id": "e75e4af08599",
+ "id": "28387b9f7975",
  "name": "Example visit",
  "version": 5,
  "seconds": 0,
@@ -278,7 +295,7 @@ A fact, here in conflict with the photo:
  ],
  "shown": {
   "value": "48312.7",
-  "file": "1b318d04305c79441041.jpg",
+  "file": "12823d4273823ee0df02.jpg",
   "sourceId": "s5"
  }
 }
@@ -297,7 +314,7 @@ A photo slot:
  "photos": [
   {
    "sourceId": "s5",
-   "file": "1b318d04305c79441041.jpg",
+   "file": "12823d4273823ee0df02.jpg",
    "usable": true,
    "reason": null,
    "risks": [],
@@ -360,11 +377,11 @@ The verdict:
    "label": "Meter reading (1.8.0)",
    "said": "48213",
    "shown": "48312.7",
-   "file": "1b318d04305c79441041.jpg",
+   "file": "12823d4273823ee0df02.jpg",
    "photos": [
     {
      "shown": "48312.7",
-     "file": "1b318d04305c79441041.jpg"
+     "file": "12823d4273823ee0df02.jpg"
     }
    ],
    "line": {
@@ -450,7 +467,7 @@ Response `201`:
 ```json
 {
  "id": "s5",
- "file": "1b318d04305c79441041.jpg"
+ "file": "12823d4273823ee0df02.jpg"
 }
 ```
 
@@ -529,7 +546,7 @@ event: result
 data: {"version":3,"changed":[{"id":"e38f2040-5ad2-462f-8bc6-6a44b1dc9762","label":"Is the building listed (heritage protection)?","from":"missing","to":"filled","valueLabel":"No"},{"id":"3f99f655-a4fe-4fc8-87d0-411c9d5083c7","label":"Apply for a meter?","from":"missing","to":"unclear","valueLabel":null}],"sources":4}
 
 event: position
-data: {"x":3,"y":3,"room":"room-2","roomName":"Kitchen","near":[],"alert":[],"heading_deg":90,"accuracy":null,"reason":null,"source":"tap","at":"2026-11-29T07:11:41.137Z"}
+data: {"x":3,"y":3,"room":"room-2","roomName":"Kitchen","near":[],"alert":[],"heading_deg":90,"accuracy":null,"reason":null,"source":"tap","at":"2026-11-29T07:28:47.158Z"}
 
 event: notice
 data: {"source":"whatsapp","sender":"Peter","kind":"text","text":"The building is not listed.","file":null,"fits":null,"usable":null,"reason":null,"noted":[]}
@@ -547,7 +564,7 @@ Request: the image as the body.
 Response `201`:
 ```json
 {
- "file": "b6ee5e0a1d249fad85f6.jpg",
+ "file": "4fcdde1af6aeb6990307.jpg",
  "corners": [
   [
    0.163,
@@ -799,7 +816,7 @@ Response `200`:
  "accuracy": null,
  "reason": null,
  "source": "tap",
- "at": "2026-11-29T07:11:41.137Z"
+ "at": "2026-11-29T07:28:47.158Z"
 }
 ```
 
@@ -820,7 +837,7 @@ Response `200`:
   "accuracy": null,
   "reason": null,
   "source": "tap",
-  "at": "2026-11-29T07:11:41.137Z"
+  "at": "2026-11-29T07:28:47.158Z"
  },
  "trail": [
   [
@@ -875,7 +892,7 @@ Response `201`:
 ```json
 {
  "url": "https://kiebitz.example/h/<token>",
- "expiresAt": "2026-12-01T07:11:42.056Z"
+ "expiresAt": "2026-12-01T07:28:48.048Z"
 }
 ```
 
@@ -888,7 +905,7 @@ Response `200`:
  "verified": false,
  "phoneEnd": "000",
  "codeSent": false,
- "expiresAt": "2026-12-01T07:11:42.053Z"
+ "expiresAt": "2026-12-01T07:28:48.045Z"
 }
 ```
 
@@ -926,7 +943,7 @@ Response `200`:
  "verified": true,
  "phoneEnd": "000",
  "codeSent": false,
- "expiresAt": "2026-12-01T07:11:42.053Z",
+ "expiresAt": "2026-12-01T07:28:48.045Z",
  "wanted": [
   {
    "id": "806a352f-7026-44bc-9101-d8dc8f9bd449",
@@ -998,7 +1015,7 @@ Response `200`:
 ```json
 {
  "ok": true,
- "visit": "e75e4af08599",
+ "visit": "28387b9f7975",
  "messages": 1,
  "photos": 0,
  "voice": 0,
@@ -1129,7 +1146,7 @@ A recorded visit step by step, for "Play as live visit": the result after the fi
 Response `200`:
 ```json
 {
- "id": "e75e4af08599",
+ "id": "28387b9f7975",
  "template": "the template",
  "transcript": "the conversation",
  "steps": [
@@ -1165,7 +1182,7 @@ The older form of `GET /api/visits/<id>`. Same answer.
 Response `200`:
 ```json
 {
- "id": "e75e4af08599",
+ "id": "28387b9f7975",
  "version": 10,
  "…": "as above"
 }

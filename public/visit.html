@@ -27,6 +27,10 @@
 <!-- 1. Talk: the conversation fills the checklist. What was heard is ticked on top, what is missing is below. -->
 <main class="screen" id="s-talk">
   <section class="mic-card" id="mic" aria-label="Listen to the conversation"></section>
+  <section class="came" aria-label="Where the answers came from">
+    <div class="sources" id="sources"></div>
+    <p class="note" id="before"></p>
+  </section>
   <section>
     <h2 class="part"><span>Heard and ticked</span><span class="mono" id="got-count"></span></h2>
     <div class="rows" id="got" aria-live="polite"></div>
