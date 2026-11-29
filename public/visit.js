@@ -1,7 +1,8 @@
 // The installer's view, for a phone: the verdict on top, then only what is still open, each with one action.
 // It keeps working with the network off: what is open is worked out on the phone, and photos and lines
 // wait in a queue until they can be sent.
-import { $, el, plural } from "./dom.js";
+import { $, el, plural, clean } from "./dom.js";
+import { icon, brand, ring } from "./icons.js";
 import { openThings, answerLine, verdictSpeech, withLocal } from "./open.js";
 import { record, play, stopPlaying } from "./audio.js";
 import { net, call, abilities } from "./providers.js";
@@ -9,7 +10,8 @@ import { queue, saved, drain } from "./queue.js";
 import { visibility } from "/lib/checklist.mjs";
 import { mountWhere } from "./where.js";
 
-let data = null, events = null, waiting = [], flushing = false, where = null;
+let data = null, events = null, waiting = [], flushing = false, where = null, position = null;
+const progress = ring(64);
 const local = new Map(); // thing id -> what happened to it on this screen: {note, preview, busy, done}
 const visitId = () => $("visit").value;
 const fileUrl = (file) => `/api/visits/${encodeURIComponent(data.id)}/files/${encodeURIComponent(file)}`;
@@ -107,9 +109,12 @@ async function addSpoken(text, speaker = "Installer") {
   const sent = await submitLine({ text, speaker, origin: "spoken" });
   if (!sent) toolNote(`Kept for later: ${text}`);
 }
-function talkButton() {
+function drawMic() {
+  const box = $("mic"), able = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
   let recording = null;
-  const button = el("button", { class: "btn act talk", type: "button", text: "Hold to talk" });
+  const word = el("b", { text: "READY" }), label = el("div", { class: "mic-say", text: able ? "Hold to talk" : "This phone has no microphone here. Type it instead." });
+  const button = el("button", { class: "orb", type: "button", "aria-label": "Hold to talk", disabled: !able }, icon("mic", 24));
+  const show = (on, text) => { button.dataset.on = box.dataset.on = on ? "1" : ""; word.textContent = on ? "LIVE" : "READY"; label.textContent = text; };
   const start = async (event) => {
     event.preventDefault();
     if (recording || !data) return;
@@ -119,13 +124,13 @@ function talkButton() {
       else if (await abilities.listen.offlineReady()) recording = Promise.resolve(abilities.listen.offline());
       else { toolNote("No connection, and this phone cannot listen on its own. Type it instead."); return; }
       await recording;
-      button.dataset.on = "1"; button.textContent = "Listening… let go when done"; toolNote("");
+      show(true, "Listening… let go when done"); toolNote("");
     } catch { recording = null; toolNote("The microphone could not be used. Type it instead."); }
   };
   const stop = async () => {
     if (!recording) return;
     const active = recording; recording = null;
-    button.dataset.on = ""; button.textContent = "Hold to talk";
+    show(false, "Hold to talk");
     try {
       toolNote("Writing down what you said…");
       const heard = await (await active).stop();
@@ -139,7 +144,9 @@ function talkButton() {
   button.addEventListener("keydown", (event) => { if ((event.key === " " || event.key === "Enter") && !event.repeat) start(event); });
   button.addEventListener("keyup", (event) => { if (event.key === " " || event.key === "Enter") stop(); });
   button.addEventListener("contextmenu", (event) => event.preventDefault());
-  return button;
+  box.replaceChildren(
+    el("div", { class: "live" }, el("span", null, el("i", { class: "dot" }), word), icon("wave", 18)),
+    el("div", { class: "mic-row" }, button, label, el("div", { class: "bars", "aria-hidden": "true" }, el("i"), el("i"), el("i"), el("i"), el("i"))));
 }
 async function sayWhatIsMissing() {
   if (!data) return;
@@ -164,21 +171,27 @@ async function playSample(lines) {
     toolNote("The sample conversation is in.");
   } catch (error) { toolNote(error.offline ? "The sample needs a connection." : error.message); }
 }
-async function drawTools() {
+// A photo taken without choosing a slot first: the server works out where it belongs.
+async function sendLoose(file) {
+  if (!file || !data) return;
+  toolNote("Checking the photo…");
+  try { await abilities.read.online(data.id, file, null); toolNote("The photo is in. Working out where it belongs…"); }
+  catch (error) {
+    if (!error.offline) { toolNote(error.message); return; }
+    await queue.add({ visit: data.id, kind: "photo", thing: null, label: "Photo", slot: null, blob: file });
+    toolNote("Kept on this phone. It is checked when the connection is back.");
+    await loadWaiting();
+  }
+}
+async function drawDock() {
   const sample = await call("/api/samples").catch(() => ({ lines: [] }));
-  const input = el("input", { type: "text", maxlength: "2000", placeholder: "Type what was said", autocomplete: "off", "aria-label": "What was said", id: "say-text" });
-  $("tools").replaceChildren(
-    navigator.mediaDevices?.getUserMedia && window.MediaRecorder ? talkButton() : null,
-    el("button", { class: "btn ghost act", type: "button", id: "missing", onclick: sayWhatIsMissing, text: "What is missing" }),
-    sample.lines?.length ? el("button", { class: "btn ghost act", type: "button", onclick: () => playSample(sample.lines), text: "Play sample" }) : null,
-    el("form", { class: "type wide", id: "say", onsubmit: async (event) => {
-      event.preventDefault();
-      const text = input.value.trim();
-      if (!text || !data) return;
-      input.value = "";
-      try { toolNote((await submitLine({ text, speaker: "Installer", origin: "typed" })) ? "Added. Working it out…" : `Kept for later: ${text}`); } catch (error) { toolNote(error.message); }
-    } }, input, el("button", { class: "btn act", type: "submit", text: "Add" })),
-    el("div", { class: "note", id: "tool-note", "aria-live": "polite" }));
+  const snap = el("input", { type: "file", accept: "image/*", capture: "environment", class: "file", "aria-label": "Take a photo", onchange: () => { sendLoose(snap.files[0]); snap.value = ""; } });
+  $("dock").replaceChildren(
+    el("button", { class: "main", type: "button", id: "missing", onclick: sayWhatIsMissing }, icon("wave"), "Missing"),
+    el("label", null, icon("camera"), "Snap", snap),
+    sample.lines?.length ? el("button", { type: "button", onclick: () => playSample(sample.lines) }, icon("play"), "Sample")
+      : el("button", { type: "button", onclick: () => $("say-text").focus() }, icon("pen"), "Note"),
+    el("a", { id: "scan", href: data ? `plan.html?visit=${encodeURIComponent(data.id)}` : "plan.html" }, icon("cube"), "Scan"));
 }
 
 // ---- the connection ----
@@ -186,7 +199,7 @@ function drawNet() {
   const bar = $("net"), n = waiting.length;
   bar.hidden = net.online && !n;
   bar.dataset.state = net.online ? "sending" : "offline";
-  bar.textContent = net.online ? `Sending ${n}…` : `Offline, ${n} waiting`;
+  bar.replaceChildren(el("i", { class: "dot" }), net.online ? `${n} to sync` : n ? `Offline, ${n} waiting` : "Offline");
   $("offline").textContent = net.forced ? "Go back online" : "Work offline";
   $("new").disabled = !net.online;
 }
@@ -200,14 +213,16 @@ function watchConnection() {
 }
 
 // ---- cards ----
-function photoCard(thing, state) {
+function photoTile(thing, state) {
   const input = el("input", { type: "file", accept: "image/*", capture: "environment", class: "file", onchange: () => sendPhoto(thing, input.files[0]) });
-  const shown = state.preview || (thing.slot?.photos.at(-1) ? fileUrl(thing.slot.photos.at(-1).file) : null);
-  return [
-    shown ? el("div", { class: `shot${state.rejected || (!state.preview && thing.slot?.state === "rejected") ? " bad" : state.done ? " good" : ""}` }, el("img", { src: shown, alt: thing.label }),
-      state.note ? el("div", { class: "over", text: state.note }) : thing.slot?.state === "rejected" ? el("div", { class: "over", text: thing.slot.reason }) : null) : null,
-    state.done ? null : el("label", { class: "btn act" }, shown ? "Retake" : "Take photo", input),
-  ];
+  const last = thing.slot?.photos.at(-1), shown = state.preview || (last ? fileUrl(last.file) : null);
+  const bad = state.rejected || (!state.preview && thing.slot?.state === "rejected");
+  const [dot, word] = state.done ? ["ok", "In"] : state.busy ? ["pick", "Checking"] : state.waiting ? ["warn", "Waiting"] : bad ? ["miss", "Retake"] : ["warn", thing.required ? "Needed" : "Optional"];
+  return el("label", { class: `tile${bad ? " bad" : state.done ? " good" : ""}${state.waiting ? " waiting" : ""}`, "data-thing": thing.id },
+    el("div", { class: "pic" }, shown ? el("img", { src: shown, alt: thing.label }) : icon("camera", 28), el("span", { class: "pill" }, el("i", { class: `dot ${dot}` }), word)),
+    el("div", { class: "name" }, el("span", { text: thing.label }), icon(shown ? "camera" : "plus", 18)),
+    el("div", { class: "said", text: state.note || (bad ? thing.slot?.reason : "") || "" }),
+    state.done ? null : input);
 }
 function choiceCard(thing, state) {
   const options = thing.yesNo ? [["Yes", "yes"], ["No", "no"]] : thing.item.parts.map((p) => [p.text, p.id]);
@@ -235,16 +250,63 @@ function signCard(thing, state) {
 const WHO = { User: "Installer", Customer: "Customer", Other: "Another person" };
 function card(thing) {
   const state = local.get(thing.id) || {};
-  const body = state.done && thing.kind !== "photo" ? null : thing.kind === "photo" ? photoCard(thing, state) : thing.kind === "choice" ? choiceCard(thing, state) : thing.kind === "text" ? textCard(thing, state) : signCard(thing, state);
+  if (thing.kind === "photo") return photoTile(thing, state);
+  const title = thing.kind === "sign" ? `${thing.label} (${WHO[thing.item.signingPersonType] || "person"})` : thing.label;
+  // a signature that cannot be given yet is only a locked row
+  if (thing.kind === "sign" && thing.signature?.state !== "ready" && !state.done) return el("article", { class: "card lock", "data-thing": thing.id, title: thing.why }, el("h3", { text: title }), el("span", { class: "pill" }, icon("lock", 12), "Locked"));
+  const body = state.done ? null : thing.kind === "choice" ? choiceCard(thing, state) : thing.kind === "text" ? textCard(thing, state) : signCard(thing, state);
+  const [dot, word] = state.done ? ["ok", "Done"] : state.busy ? ["pick", "Checking"] : thing.kind === "sign" ? ["pick", "Ready"] : thing.task?.state === "unclear" ? ["warn", "Unclear"] : thing.required ? ["miss", "Open"] : ["", "Optional"];
   return el("article", { class: `card ${thing.kind}${state.done ? " done" : ""}${state.waiting ? " waiting" : ""}`, "data-thing": thing.id },
-    el("h3", { text: thing.kind === "sign" ? `${thing.label} (${WHO[thing.item.signingPersonType] || "person"})` : thing.label }),
-    el("div", { class: `why${state.rejected ? " bad" : ""}`, text: (thing.kind !== "photo" && state.note) || (state.done ? "" : thing.why) }),
+    el("div", { class: "card-head" }, el("h3", { text: title }), el("span", { class: "pill" }, el("i", { class: `dot ${dot}` }), word)),
+    el("div", { class: `why${state.rejected ? " bad" : ""}`, text: state.note || (state.done ? "" : thing.why) }),
     body);
+}
+
+// A conflict between what was said and what a photo shows: both values side by side, and one tap takes the photo's.
+async function confirmShown(c, name, value) {
+  const key = `clash:${c.id}`;
+  mark(key, { busy: true, note: "Working it out…" });
+  draw();
+  try { if (!(await submitLine({ text: `${name}: ${value}.`, speaker: "Installer", origin: "typed" }))) mark(key, { busy: false, note: "Kept on this phone until the connection is back." }); }
+  catch (error) { mark(key, { busy: false, note: error.message }); }
+  draw();
+}
+function clashCard(c) {
+  const name = clean(c.label).replace(/\s*\(.*\)$/, ""), state = local.get(`clash:${c.id}`) || {};
+  const photos = c.photos?.length ? c.photos : c.shown ? [{ shown: c.shown, file: c.file }] : [];
+  const among = c.kind === "photos"; // two photos that disagree with each other: nothing was said to compare with
+  const boxes = [...(among ? [] : [["Said", c.said, false]]), ...photos.map((p, i) => [photos.length > 1 ? `Photo ${i + 1}` : "Photo", p.shown, true])];
+  const pick = !among && photos.length === 1 ? photos[0].shown : null;
+  return el("article", { class: "clash-card" },
+    el("header", null, el("h2", { text: `${name}: conflict` }), el("span", { class: "pill" }, el("i", { class: "dot miss" }), "Conflict")),
+    el("div", { class: "versus" }, boxes.map(([word, value, shown]) => el("div", { class: shown ? "shown" : "" }, el("span", { text: word }), el("b", { text: String(value ?? "") })))),
+    state.note || !pick ? el("div", { class: "note", text: state.note || `${c.text || "The photos do not agree"}. Take the photo again, or say which one is right.` }) : null,
+    pick ? el("button", { class: "btn dark", type: "button", disabled: state.busy, onclick: () => confirmShown(c, name, pick), text: `Confirm ${pick}` }) : null);
 }
 
 // ---- the screen ----
 /** The result, with what is still waiting on this phone counted as answered. Plain code, no network. */
 const shownResult = () => withLocal(data.template, data.result, mine(), visibility);
+
+const short = (label) => clean(label).split(": ").pop();
+/** What is in already: [id, label, value] for each filled answer and each photo slot that has its photo. */
+function captured(result) {
+  const rows = [];
+  for (const t of Object.values(result.tasks || {})) if (!t.hidden && t.state === "filled") rows.push([t.id, short(t.label), String(t.valueLabel ?? t.value ?? "")]);
+  for (const s of Object.values(result.slots || {})) if (!s.hidden && s.state === "filled") rows.push([s.id, short(s.label), "Photo"]);
+  return rows;
+}
+// The line under the title: the room and the heading when the phone knows them, else how much is open.
+function drawPlace() {
+  const here = position && !position.cleared ? [position.roomName || "Outside the rooms", position.heading_deg != null ? `${Math.round(position.heading_deg)}°` : null].filter(Boolean).join(" · ") : "";
+  $("place").textContent = here || (data ? plural(shownResult().verdict.blockers.length, "thing open", "things open") : "");
+}
+function drawStrip(result) {
+  const shots = Object.values(result.slots || {}).filter((s) => !s.hidden && s.state === "filled").map((slot) => ({ slot, photo: slot.photos.filter((p) => p.usable).at(-1) })).filter((x) => x.photo).slice(-6);
+  $("strip").replaceChildren(...shots.map(({ slot, photo }) => el("a", { href: fileUrl(photo.file), target: "_blank", rel: "noopener", title: clean(slot.label) },
+    el("img", { src: fileUrl(photo.file), alt: clean(slot.label), loading: "lazy" }), el("span", { class: "tick" }, icon("check", 12)),
+    el("span", { class: "tag", text: String((photo.read && Object.values(photo.read.values || {}).find(Boolean)) || short(slot.label)) }))));
+}
 
 function draw() {
   if (!data) return;
@@ -254,29 +316,46 @@ function draw() {
   const kept = [...local].filter(([id, s]) => s.done && !known.has(id) && s.thing).map(([, s]) => ({ ...s.thing }));
   for (const t of things) mark(t.id, { thing: t });
   const required = things.filter((t) => t.required && t.kind !== "sign"), optional = things.filter((t) => !t.required && t.kind !== "sign"), signs = things.filter((t) => t.kind === "sign");
+  const shots = required.filter((t) => t.kind === "photo"), asks = required.filter((t) => t.kind !== "photo"), done = captured(result);
 
   const box = $("verdict");
   box.replaceChildren(el("h2", { text: v.ready ? "Nothing would bring you back." : `${plural(v.blockers.length, "thing", "things")} would bring you back.` }),
-    el("div", { class: "sub", text: [plural(required.filter((t) => t.kind !== "photo").length, "answer", "answers"), plural(required.filter((t) => t.kind === "photo").length, "photo", "photos"), plural(signs.length, "signature", "signatures")].join(", ") + " open." }),
-    ...(v.conflicts || []).map((c) => el("div", { class: "sub clash", text: `${c.label}: ${c.text || `said ${c.said}, the photo shows ${c.shown}`}.` })),
+    el("div", { class: "sub", text: [plural(asks.length, "answer", "answers"), plural(shots.length, "photo", "photos"), plural(signs.length, "signature", "signatures")].join(", ") + " open." }),
     data.stale ? el("div", { class: "sub", text: "As of the last time this phone was online." }) : "");
   box.dataset.state = v.ready ? "ready" : "blocked";
+  $("clashes").replaceChildren(...(v.conflicts || []).map(clashCard));
+  progress.set(done.length, done.length + things.length);
+  $("count").textContent = `${done.length}/${done.length + things.length}`;
+  drawStrip(result);
+  drawPlace();
 
   const group = (list) => {
     const out = [];
-    let last = null;
-    for (const t of list) { if (t.segment !== last) out.push(el("h2", { class: "part", text: t.segment })); last = t.segment; out.push(card(t)); }
+    let last = null, grid = null;
+    for (const t of list) {
+      if (t.segment !== last) { out.push(el("h2", { class: "part", text: t.segment })); grid = null; }
+      last = t.segment;
+      if (t.kind === "photo") { if (!grid) out.push((grid = el("div", { class: "tiles" }))); grid.append(card(t)); }
+      else { grid = null; out.push(card(t)); }
+    }
     return out;
   };
-  const queued = mine();
+  const queued = mine(), keptShots = kept.filter((t) => t.kind === "photo");
   $("open").replaceChildren(
     queued.length ? el("section", { class: "queued" }, el("h2", { class: "part", text: "Waiting to be sent" }),
       queued.map((e) => el("div", { class: "wait", text: e.kind === "photo" ? `Photo: ${e.label}` : e.text }))) : "",
-    ...group([...required, ...kept]),
+    shots.length || keptShots.length ? el("section", null, el("h2", { class: "part" }, "Photo tasks", el("span", { class: "mono", text: `${shots.length} open` })),
+      el("div", { class: "tiles" }, [...shots, ...keptShots].map(card))) : "",
+    ...group([...asks, ...kept.filter((t) => t.kind !== "photo")]),
     signs.length ? el("section", { class: "more" }, el("h2", { class: "part", text: "Signatures" }), signs.map(card)) : "",
     optional.length ? el("details", { class: "more" }, el("summary", { text: `${optional.length} more, not required` }), group(optional)) : "",
-    !things.length && !kept.length ? el("p", { class: "calm", text: "Everything is in." }) : "");
+    !things.length && !kept.length ? el("p", { class: "calm", text: "Everything is in." }) : "",
+    done.length ? el("details", { class: "more" }, el("summary", { text: `Captured: ${done.length}` }),
+      el("div", { class: "rows" }, done.map(([id, label, value]) => el("a", { href: `index.html?visit=${encodeURIComponent(data.id)}&item=${encodeURIComponent(id)}` },
+        el("span", { text: label }), el("span", { class: "val" }, el("span", { text: value }), el("span", { class: "tick" }, icon("check", 12))))))) : "");
   $("full").href = `index.html?visit=${encodeURIComponent(data.id)}`;
+  const scan = $("scan");
+  if (scan) scan.href = `plan.html?visit=${encodeURIComponent(data.id)}`;
 }
 
 async function refresh() {
@@ -300,11 +379,12 @@ function listen(id) {
   if (events) events.close();
   events = new EventSource(`/api/visits/${encodeURIComponent(id)}/events`);
   events.addEventListener("result", () => { refresh().catch(() => {}); where?.refresh(); });
-  events.addEventListener("position", (message) => where?.onPosition(JSON.parse(message.data)));
+  events.addEventListener("position", (message) => { position = JSON.parse(message.data); where?.onPosition(position); drawPlace(); });
 }
 
 async function open(id) {
-  data = null; local.clear();
+  data = null; position = null; local.clear();
+  $("clashes").replaceChildren(); $("strip").replaceChildren();
   $("verdict").replaceChildren(el("h2", { text: "Reading the visit…" })); $("verdict").dataset.state = "";
   $("open").replaceChildren();
   history.replaceState(null, "", `?visit=${encodeURIComponent(id)}`);
@@ -312,6 +392,8 @@ async function open(id) {
   listen(id);
   where?.stop();
   where = await mountWhere($("where"), id); // the map, when this visit has a floor plan or a scan
+  position = where?.plan.position?.last || null;
+  drawPlace();
 }
 
 (async () => {
@@ -331,8 +413,19 @@ async function open(id) {
     } catch (error) { toolNote(error.offline ? "A new visit needs a connection." : error.message); }
   });
   $("offline").addEventListener("click", () => net.force(!net.forced));
+  $("mark").append(brand(32));
+  $("ring").prepend(progress.node);
+  $("say-send").append(icon("up", 18));
+  $("say").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const input = $("say-text"), text = input.value.trim();
+    if (!text || !data) return;
+    input.value = "";
+    try { toolNote((await submitLine({ text, speaker: "Installer", origin: "typed" })) ? "Added. Working it out…" : `Kept for later: ${text}`); } catch (error) { toolNote(error.message); }
+  });
   watchConnection();
-  drawTools();
+  drawMic();
+  drawDock();
   await loadWaiting();
   const wanted = new URLSearchParams(location.search).get("visit");
   if (visits.length) { select.value = visits.some((v) => v.id === wanted) ? wanted : visits.at(-1).id; await open(select.value); }

@@ -82,7 +82,7 @@ const readJson = async (req, limit = 256 * 1024) => {
 };
 
 // What stays reachable without the access key: the homeowner page with its files, and the webhooks.
-const OPEN_PATHS = /^\/(webhooks\/|h\/[A-Za-z0-9_-]{1,64}$|api\/h\/|api\/health$|(home\.js|dom\.js|styles\.css|visit\.css)$)/;
+const OPEN_PATHS = /^\/(webhooks\/|h\/[A-Za-z0-9_-]{1,64}$|api\/h\/|api\/health$|(home\.js|dom\.js|icons\.js|styles\.css|visit\.css)$)/;
 
 export function createApp({ decide, generate = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", verifier = null, publicBase = "", vectorise = null, runlog = null, answersDir = join(ROOT, "data", "answers"), perMinute = LIMITS_PER_MINUTE, trustProxy = false, samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" , accessKey = ""}) {
   const template = JSON.parse(readFileSync(join(dataDir, templateFile), "utf8"));
@@ -516,7 +516,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       if (url.pathname === "/lib/checklist.mjs") return send(res, 200, readFileSync(join(ROOT, "core", "checklist.mjs")), TYPES[".mjs"]);
       if (url.pathname === "/lib/plan.mjs") return send(res, 200, readFileSync(join(ROOT, "twin", "plan.mjs")), TYPES[".mjs"]); // the page warps the photo with the same code
       let rel;
-      try { rel = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname.slice(1)); } catch { return send(res, 400, "Bad request", "text/plain; charset=utf-8"); }
+      try { rel = url.pathname === "/" ? "start.html" : decodeURIComponent(url.pathname.slice(1)); } catch { return send(res, 400, "Bad request", "text/plain; charset=utf-8"); }
       const base = resolve(publicDir), file = resolve(base, rel);
       if (!file.startsWith(base + sep) || !existsSync(file) || !statSync(file).isFile()) return send(res, 404, "Not found", "text/plain; charset=utf-8");
       return send(res, 200, readFileSync(file), TYPES[extname(file)] || "application/octet-stream");

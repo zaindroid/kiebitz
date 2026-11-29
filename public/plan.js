@@ -1,24 +1,25 @@
 // Floor plan to 3D model, in four steps: pick a photo, mark the corners of the outer walls (a vision
 // model suggests them), flatten the photo here in the browser, and let the server trace it into rooms.
 import { $, el, api } from "./dom.js";
+import { brand } from "./icons.js";
 import { warp, flatSize, homography } from "/lib/plan.mjs";
 import { mountTwin } from "./twin.js";
 import { can, followCamera } from "./locate.js";
 
 const visit = new URLSearchParams(location.search).get("visit") || "";
 const stage = $("stage"), pen = stage.getContext("2d");
-let photo = null, corners = [], labels = [], grabbed = -1;
+let photo = null, corners = [], first = [], labels = [], grabbed = -1;
 
 // ---- the photo with its four corner dots ----
 function draw() {
   if (!photo) return;
   pen.drawImage(photo, 0, 0, stage.width, stage.height);
   const pts = corners.map(([x, y]) => [x * stage.width, y * stage.height]);
-  pen.lineWidth = 3; pen.strokeStyle = "#1c4fd0"; pen.fillStyle = "rgba(28,79,208,.12)";
+  pen.lineWidth = 3; pen.strokeStyle = "#007f9c"; pen.fillStyle = "rgba(0,127,156,.12)";
   pen.beginPath(); pts.forEach(([x, y], i) => (i ? pen.lineTo(x, y) : pen.moveTo(x, y))); pen.closePath(); pen.fill(); pen.stroke();
   pts.forEach(([x, y], i) => {
-    pen.beginPath(); pen.arc(x, y, 13, 0, Math.PI * 2); pen.fillStyle = "#fff"; pen.fill(); pen.lineWidth = 4; pen.strokeStyle = "#1c4fd0"; pen.stroke();
-    pen.fillStyle = "#1c4fd0"; pen.font = "600 13px system-ui, sans-serif"; pen.textAlign = "center"; pen.textBaseline = "middle"; pen.fillText(String(i + 1), x, y);
+    pen.beginPath(); pen.arc(x, y, 13, 0, Math.PI * 2); pen.fillStyle = "#007f9c"; pen.fill(); pen.lineWidth = 3; pen.strokeStyle = "#fff"; pen.stroke();
+    pen.fillStyle = "#fff"; pen.font = "600 13px ui-monospace, monospace"; pen.textAlign = "center"; pen.textBaseline = "middle"; pen.fillText(String(i + 1), x, y);
   });
 }
 const at = (event) => { const r = stage.getBoundingClientRect(); return [(event.clientX - r.left) / r.width, (event.clientY - r.top) / r.height]; };
@@ -39,13 +40,13 @@ async function take(blob) {
     const image = new Image();
     image.src = URL.createObjectURL(blob);
     await image.decode();
-    photo = image; corners = found.corners; labels = found.labels || [];
+    photo = image; corners = found.corners; first = found.corners.map((c) => [...c]); labels = found.labels || [];
     stage.width = 900; stage.height = Math.round(900 * image.naturalHeight / image.naturalWidth);
-    $("mark").hidden = false;
+    $("align").hidden = false;
     $("mark-note").textContent = found.guessed ? "The dots are a first guess. Drag each one onto a corner of the outer walls, 1 top left, then clockwise." : "Drag the four dots onto the corners of the outer walls, 1 top left, then clockwise.";
     $("pick-note").textContent = labels.length ? `Read on the plan: ${labels.map((l) => l.name).join(", ")}.` : "";
     draw();
-    $("mark").scrollIntoView({ behavior: "smooth", block: "start" });
+    $("align").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) { $("pick-note").textContent = error.message; }
 }
 
@@ -121,12 +122,13 @@ async function names() {
   $("names").hidden = !plan.has;
   if (!plan.has) return;
   $("name-list").replaceChildren(...plan.rooms.map((room) => {
-    const input = el("input", { type: "text", maxlength: "40", value: room.name, "aria-label": `Name of ${room.name}` }), note = el("span", { class: "note", text: room.size });
-    return el("form", { class: "type", onsubmit: async (event) => {
+    const input = el("input", { type: "text", maxlength: "40", value: room.name, "aria-label": `Name of ${room.name}` }), pins = plan.pins.filter((p) => p.room === room.id).length;
+    const note = el("span", { class: "mono", text: room.size.replace("m2", "m²") + (pins ? ` · ${pins} ${pins === 1 ? "pin" : "pins"}` : "") });
+    return el("form", { class: "room", onsubmit: async (event) => {
       event.preventDefault();
       try { await api(`/api/visits/${encodeURIComponent(visit)}/plan/room`, { method: "POST", json: { id: room.id, name: input.value } }); note.textContent = "Saved."; await mountTwin($("twin"), visit, (id) => { location.href = `index.html?visit=${encodeURIComponent(visit)}&item=${encodeURIComponent(id)}`; }); }
       catch (error) { note.textContent = error.message; }
-    } }, input, el("button", { class: "btn ghost", type: "submit", text: "Save" }), note);
+    } }, el("div", { class: "room-top" }, input, el("i", { class: "dot big ok" })), el("div", { class: "room-foot" }, note, el("button", { class: "link quiet", type: "submit", text: "Save" })));
   }));
 }
 
@@ -136,7 +138,15 @@ $("make").addEventListener("click", make);
 $("scan-file").addEventListener("change", () => { if ($("scan-file").files[0]) takeScan($("scan-file").files[0]); });
 $("scan-sample").addEventListener("click", async () => { try { takeScan(await (await fetch("/api/samples/scan.obj")).blob()); } catch { $("scan-note").textContent = "The sample scan could not be loaded."; } });
 $("trace-start").addEventListener("click", trace);
-can.camera().then((ok) => { $("trace").hidden = !ok; }); // only on a phone whose browser can track with its camera
+// the three ways to make the plan; walking the rooms only on a phone whose browser can track with its camera
+function mode(name) {
+  for (const tab of document.querySelectorAll(".modes button")) tab.setAttribute("aria-selected", String(tab.dataset.mode === name));
+  for (const step of document.querySelectorAll("[data-for]")) step.hidden = step.dataset.for !== name || (step.id === "align" && !photo);
+}
+for (const tab of document.querySelectorAll(".modes button")) tab.addEventListener("click", () => mode(tab.dataset.mode));
+can.camera().then((ok) => { $("mode-walk").disabled = !ok; if (!ok) $("mode-walk").title = "This browser cannot track with its camera."; });
+$("reset").addEventListener("click", () => { corners = first.map((c) => [...c]); draw(); });
+$("mark").append(brand(32));
 $("back").href = `index.html?visit=${encodeURIComponent(visit)}`;
 (async () => {
   try { const { visits } = await api("/api/visits"); $("name").textContent = visits.find((v) => v.id === visit)?.name || "Unknown visit"; } catch { /* the name is only a label */ }

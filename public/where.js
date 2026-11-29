@@ -90,13 +90,13 @@ export async function mountWhere(box, visitId) {
   function buttons() {
     const button = (text, onclick, more = {}) => el("button", { class: "btn ghost act", type: "button", onclick, text, ...more });
     const ready = start.x != null;
-    tools.replaceChildren(
+    tools.replaceChildren(...[
       following ? button("Stop following", stopFollowing) : null,
       !following && ready ? button(askFacing ? "Now tap where you are looking" : "Set which way I face", () => { askFacing = !askFacing; hint.textContent = askFacing ? "Tap a spot on the map in the direction you are facing." : ""; buttons(); }) : null,
       !following && ready && cameraOk ? button("Follow me with the camera", () => follow("camera")) : null,
       !following && ready && can.steps() ? button("Follow me by my steps", () => follow("steps")) : null,
       !following ? button(walking ? "Stop the walk" : "Play sample walk", playWalk) : null,
-      !following ? button("Hide me", () => { stopWalk(); start.x = start.y = null; send({ clear: true }); buttons(); }) : null);
+      !following ? button("Hide me", () => { stopWalk(); start.x = start.y = null; send({ clear: true }); buttons(); }) : null].filter(Boolean));
   }
   buttons();
   tell(last);

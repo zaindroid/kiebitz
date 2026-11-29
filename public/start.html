@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#fafbfd">
+<title>Kiebitz</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="visit.css">
+</head>
+<body class="phone start">
+<header class="start-head">
+  <div id="brand"><span class="brand">Kiebitz</span></div>
+  <span class="pill" id="state" hidden></span>
+</header>
+<main>
+  <section class="stack">
+    <div>
+      <h1>New site visit.</h1>
+      <p class="lead">Pick the kind of job, then talk. The checklist fills itself.</p>
+    </div>
+    <div class="jobs" id="jobs" role="group" aria-label="Kind of job"></div>
+    <div class="flow"><span class="mono" id="flow"></span><i class="dot pick"></i></div>
+    <button class="btn round go" id="go" type="button"></button>
+    <button class="btn ghost round try" id="demo" type="button"></button>
+    <div class="note" id="note" aria-live="polite"></div>
+  </section>
+  <section class="stack" id="recent-box" hidden>
+    <span class="label">Recent</span>
+    <div class="rows" id="recent"></div>
+  </section>
+</main>
+<footer class="links" id="links"></footer>
+<script type="module" src="start.js"></script>
+</body>
+</html>

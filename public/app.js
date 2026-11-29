@@ -1,6 +1,6 @@
 // The checklist page. Everything is built with DOM calls and textContent, never innerHTML,
 // so text from a transcript or a model cannot inject markup.
-"use strict";
+import { icon, brand } from "./icons.js";
 
 const $ = (id) => document.getElementById(id);
 function el(tag, props, ...kids) {
@@ -178,8 +178,43 @@ function renderItem(item, data) {
   }
 }
 
+// the three numbers on top, and the ways to add something to the visit
+function renderMetrics(data) {
+  const v = data.result.verdict, tasks = Object.values(data.result.tasks).filter((t) => !t.hidden);
+  const filled = tasks.filter((t) => t.state === "filled").length + Object.values(data.result.slots || {}).filter((s) => !s.hidden && s.state === "filled").length;
+  const clashes = (v.conflicts || []).length;
+  const box = (n, word, dot) => el("div", { class: "metric" }, el("b", null, String(n), dot ? el("i", { class: `dot big ${dot}` }) : null), el("span", { text: word }));
+  $("metrics").replaceChildren(box(v.blockers.length, "Open", v.blockers.length ? "" : "ok"), box(filled, "Checked", ""), box(clashes, clashes === 1 ? "Conflict" : "Conflicts", clashes ? "miss" : ""));
+  $("sub").textContent = data.live ? "Playing as a live visit" : v.ready ? "Nothing would bring you back" : `${v.blockers.length} would bring you back`;
+}
+function renderEvidence(data) {
+  const box = $("evidence");
+  box.hidden = !data.id;
+  if (!data.id) return;
+  const note = el("div", { class: "note", "aria-live": "polite" });
+  const photo = el("input", { type: "file", accept: "image/jpeg,image/png,image/webp", class: "file", "aria-label": "Add a photo", onchange: () => { sendPhoto(data, photo.files[0], null, note); photo.value = ""; } });
+  const chat = el("input", { type: "file", accept: ".txt,.zip,text/plain,application/zip", class: "file", "aria-label": "Add a WhatsApp chat export", onchange: async () => {
+    const file = chat.files[0];
+    if (!file) return;
+    note.textContent = "Reading the chat…";
+    const res = await fetch(`/api/visits/${encodeURIComponent(data.id)}/chat`, { method: "POST", headers: { "content-type": file.type || "application/octet-stream" }, body: file });
+    const out = await res.json().catch(() => ({}));
+    note.textContent = res.ok ? "The chat is in. Working it out…" : out.error || "The chat could not be added.";
+    chat.value = "";
+  } });
+  box.replaceChildren(
+    el("header", null, el("h2", { text: "Add evidence" })),
+    el("div", { class: "ways" },
+      el("a", { class: "way main", href: `visit.html?visit=${encodeURIComponent(data.id)}` }, icon("mic"), "Voice"),
+      el("label", { class: "way" }, icon("camera"), "Photo", photo),
+      el("label", { class: "way" }, icon("chat"), "WhatsApp export", chat),
+      el("a", { class: "way", href: `plan.html?visit=${encodeURIComponent(data.id)}` }, icon("cube"), "Floor plan")),
+    note);
+}
+
 function renderVerdict(data) {
   const v = data.result.verdict, box = $("verdict");
+  renderMetrics(data);
   box.replaceChildren();
   box.dataset.state = v.ready ? "ready" : "blocked";
   box.append(el("h2", { text: v.ready ? "Nothing would bring you back." : `${v.blockers.length} thing${v.blockers.length === 1 ? "" : "s"} would bring you back.` }));
@@ -189,12 +224,12 @@ function renderVerdict(data) {
   if (shots.length) box.append(el("div", { class: "sub" }, `${shots.length} required photo${shots.length === 1 ? " is" : "s are"} missing: `,
     shots.map((b, i) => [i ? "; " : "", link(b.id, b.label.split(": ").pop()), b.state === "photo rejected" ? " (rejected)" : ""])));
   for (const c of v.conflicts || []) box.append(el("div", { class: "sub clash" }, el("b", { text: `${c.label}: ` }), `${c.text || `said ${c.said}, the photo shows ${c.shown}`}. `,
-    c.line ? el("button", { class: "link", type: "button", onclick: () => showLine(c.line.timeSeconds), text: "Show the line" }) : null, " ",
+    c.line ? el("button", { class: "link", type: "button", onclick: () => showLine(c.line.timeSeconds), text: `Line ${clock(c.line.timeSeconds)}` }) : null, " ",
     data.id ? (c.photos?.length ? c.photos : [{ file: c.file, shown: c.shown }]).map((ph, i, all) => [i ? " " : "", el("a", { class: "link", href: fileUrl(data, ph.file), target: "_blank", rel: "noopener", text: all.length > 1 ? `Photo showing ${ph.shown}` : "Open the photo" })]) : null));
   if (v.risks?.length) box.append(el("div", { class: "sub" }, "Seen in the photos: ", v.risks.map((r, i) => [i ? "; " : "", link(r.id, r.text)])));
   if (data.result.loosePhotos?.length) box.append(el("div", { class: "sub" }, `${data.result.loosePhotos.length} photo${data.result.loosePhotos.length === 1 ? " fits" : "s fit"} no slot: `,
     el("span", { class: "thumbs inline" }, data.result.loosePhotos.map((ph) => [thumb(data, ph, "Photo without a slot"), ph.reason ? el("span", { class: "note bad", text: ph.reason }) : null]))));
-  if (data.id) box.append(addPhoto(data, null, "Add a photo"), homeLink(data), howWeKnow(data));
+  if (data.id) box.append(homeLink(data), howWeKnow(data));
   if (v.toConfirm.length) box.append(el("div", { class: "sub" }, "Said two ways during the visit, please confirm: ",
     v.toConfirm.map((c, i) => [i ? "; " : "", el("button", { class: "link", type: "button", onclick: () => jumpTo(c.id), text: `${c.label}: ${c.now}, but ${c.other.map((x) => `${x.when} ${x.valueLabel}`).join(", ")}` })])));
   if (v.optional.length) box.append(el("div", { class: "sub" }, "Unclear, not required: ",
@@ -299,6 +334,7 @@ function renderLiveVerdict(data) {
   const filled = tasks.filter((t) => t.state === "filled").length;
   box.replaceChildren();
   box.dataset.state = "live";
+  renderMetrics(data);
   box.append(el("h2", { text: `Listening. ${filled} of ${tasks.length} answers heard, ${v.blockers.length} required still open.` }));
   if (data.feed.length) box.append(el("div", { class: "feed" }, data.feed.slice(0, 4).map((c) => el("div", { class: "row" },
     el("button", { class: "link", type: "button", onclick: () => jumpTo(c.id), text: c.label }), c.to === "filled" ? [" is ", el("b", { text: String(c.valueLabel ?? "").length > 60 ? String(c.valueLabel).slice(0, 57).trimEnd() + "…" : c.valueLabel })] : c.to === "unclear" ? " is unclear" : " is open again"))));
@@ -361,6 +397,7 @@ async function load(id) {
   $("verdict").replaceChildren(el("h2", { text: "Reading the visit…" }));
   $("verdict").dataset.state = "";
   $("checklist").replaceChildren(); $("lines").replaceChildren(); $("timing").textContent = "";
+  $("metrics").replaceChildren(); $("evidence").hidden = true; $("sub").textContent = "";
   $("twin").hidden = true;
   try {
     current = null;
@@ -370,6 +407,7 @@ async function load(id) {
     if ($("visit").value !== id) return; // another visit was chosen meanwhile
     current = data;
     render(data);
+    renderEvidence(data);
     listen(id);
     $("plan-link").href = `plan.html?visit=${encodeURIComponent(id)}`;
     // the 3D model, if this visit has a floor plan; a tapped pin opens its item
@@ -384,6 +422,7 @@ async function load(id) {
 (async () => {
   const { visits } = await (await fetch("/api/visits")).json();
   const select = $("visit");
+  $("mark").append(brand(32, true));
   select.replaceChildren(...visits.map((v) => el("option", { value: v.id, text: v.name })));
   select.addEventListener("change", () => { stopLive(false); load(select.value); });
   $("play").addEventListener("click", () => (live ? stopLive(true) : playLive(select.value)));
@@ -406,5 +445,8 @@ async function load(id) {
     load(visit.id);
   });
   const wanted = new URLSearchParams(location.search).get("visit"), seeded = visits.filter((v) => v.seeded);
-  if (visits.length) { select.value = visits.some((v) => v.id === wanted) ? wanted : (seeded.at(-1) || visits.at(-1)).id; load(select.value); }
+  if (visits.length) {
+    select.value = visits.some((v) => v.id === wanted) ? wanted : (seeded.at(-1) || visits.at(-1)).id;
+    if (new URLSearchParams(location.search).get("play")) playLive(select.value); else load(select.value); // the demo from the start page
+  }
 })();

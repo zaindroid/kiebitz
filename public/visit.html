@@ -4,24 +4,41 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<meta name="theme-color" content="#16181d">
+<meta name="theme-color" content="#ffffff">
 <title>Kiebitz visit</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="visit.css">
 </head>
 <body class="phone">
-<header class="bar">
-  <div class="brand">Kiebitz</div>
+<header class="appbar">
+  <a id="mark" href="start.html" aria-label="Start page"></a>
+  <div class="appbar-text">
+    <h1>On site</h1>
+    <p class="mono" id="place"></p>
+  </div>
+  <span class="pill" id="net" hidden></span>
   <select id="visit" aria-label="Visit"></select>
-  <button class="btn ghost small" id="new" type="button">New</button>
+  <button class="btn small" id="new" type="button">+ Visit</button>
 </header>
-<div class="net" id="net" hidden></div>
+<section class="bento" aria-label="Talk and progress">
+  <div class="mic-card" id="mic"></div>
+  <div class="ring-card"><div class="ring-box" id="ring"><b id="count">0/0</b></div><span>captured</span></div>
+</section>
+<nav class="dock" id="dock" aria-label="Add something"></nav>
+<div class="tools"><div class="note" id="tool-note" aria-live="polite"></div></div>
+<section class="clashes" id="clashes" aria-live="polite"></section>
 <section class="verdict" id="verdict" aria-live="polite"></section>
-<div class="tools" id="tools"></div>
+<section class="strip" id="strip" aria-label="Photos that are in"></section>
 <section class="where" id="where" hidden></section>
 <main class="open" id="open"></main>
 <footer class="foot"><a id="full" href="index.html">Full checklist</a> <button class="btn ghost small" id="offline" type="button">Work offline</button></footer>
+<div class="quick-box">
+  <form class="quick" id="say">
+    <input id="say-text" type="text" maxlength="2000" placeholder="Type what was said" autocomplete="off" aria-label="What was said">
+    <button type="submit" id="say-send" aria-label="Add"></button>
+  </form>
+</div>
 <script type="module" src="visit.js"></script>
 </body>
 </html>

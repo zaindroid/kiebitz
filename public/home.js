@@ -1,6 +1,7 @@
 // The homeowner's page. It shows nothing about the visit until the code sent to the phone is entered;
 // after that, the photos that are still missing can be added one by one.
 import { $, el } from "/dom.js";
+import { icon, brand } from "/icons.js";
 
 const token = location.pathname.split("/").pop();
 const key = `kiebitz-home-${token.slice(0, 8)}`;
@@ -12,46 +13,67 @@ async function ask(path, { method = "GET", json, body, type } = {}) {
   if (!res.ok) throw Object.assign(new Error(data.error || "That did not work. Please try again."), { status: res.status });
   return data;
 }
-const top = (title, text, state = "") => { $("top").replaceChildren(el("h2", { text: title }), text ? el("div", { class: "sub", text }) : ""); $("top").dataset.state = state; };
+let total = 0; // how many photos were asked for when the page was opened
+function top(title, text, state = "", done = null) {
+  const bar = el("i");
+  if (done != null && total) bar.style.width = `${Math.round(100 * done / total)}%`;
+  $("top").replaceChildren(...[
+    el("div", { class: "hero-top" }, el("h1", { text: title }), done != null && total ? el("span", { class: "mono", text: `${done} / ${total} done` }) : null),
+    done != null && total ? el("div", { class: "progress" }, bar) : null,
+    text ? el("p", { text }) : null].filter(Boolean));
+  $("top").dataset.state = state;
+}
 
 function codeStep(state, note = "") {
   top("Check that it is you", `We send a 4 digit code by text message to the number ending in ${state.phoneEnd}.`);
-  const input = el("input", { type: "text", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "6", placeholder: "Code", "aria-label": "Code" });
+  // one box per digit; a pasted or auto-filled code is spread over the boxes
+  const boxes = [0, 1, 2, 3].map((i) => el("input", { type: "text", inputmode: "numeric", autocomplete: i ? "off" : "one-time-code", maxlength: i ? "1" : "4", placeholder: "•", "aria-label": `Digit ${i + 1}` }));
+  const code = () => boxes.map((b) => b.value).join("");
+  const fill = (digits, from = 0) => { digits.slice(0, 4 - from).split("").forEach((d, k) => { boxes[from + k].value = d; }); for (const b of boxes) b.classList.toggle("has", !!b.value); boxes[Math.min(3, from + digits.length)].focus(); };
+  boxes.forEach((box, i) => {
+    box.addEventListener("input", () => { const digits = box.value.replace(/\D/g, ""); box.value = ""; if (digits) fill(digits, i); else box.classList.remove("has"); });
+    box.addEventListener("keydown", (event) => { if (event.key === "Backspace" && !box.value && i) { boxes[i - 1].value = ""; boxes[i - 1].classList.remove("has"); boxes[i - 1].focus(); } });
+    box.addEventListener("paste", (event) => { const digits = (event.clipboardData?.getData("text") || "").replace(/\D/g, ""); if (digits) { event.preventDefault(); fill(digits, 0); } });
+  });
   const hint = el("div", { class: "why", text: note });
-  const send = el("button", { class: "btn act", type: "button", text: state.codeSent ? "Send a new code" : "Send the code", onclick: async () => {
+  const send = el("button", { class: "btn ghost act wide", type: "button", text: state.codeSent ? "Send a new code" : "Send the code", onclick: async () => {
     send.disabled = true;
-    try { await ask("/code", { method: "POST" }); hint.textContent = "The code is on its way."; } catch (error) { if ([404, 410, 423].includes(error.status)) return closed(error.message); hint.textContent = error.message; }
+    try { await ask("/code", { method: "POST" }); hint.textContent = "The code is on its way."; hint.className = "why"; send.textContent = "Send a new code"; } catch (error) { if ([404, 410, 423].includes(error.status)) return closed(error.message); hint.textContent = error.message; }
     send.disabled = false;
   } });
-  $("main").replaceChildren(el("article", { class: "card" }, el("h3", { text: "Your code" }), hint,
-    el("form", { class: "type", onsubmit: async (event) => {
+  $("main").replaceChildren(el("article", { class: "card" },
+    el("div", { class: "card-head" }, el("h3", { text: "SMS code" }), el("span", { class: "mono", text: `••• ${state.phoneEnd}` })), hint,
+    el("form", { onsubmit: async (event) => {
       event.preventDefault();
-      try { session = (await ask("/verify", { method: "POST", json: { code: input.value.trim() } })).session; sessionStorage.setItem(key, session); start(); }
-      catch (error) { if ([404, 410, 423].includes(error.status)) return closed(error.message); hint.textContent = error.message; hint.className = "why bad"; input.value = ""; }
-    } }, input, el("button", { class: "btn act", type: "submit", text: "Check" })),
+      if (code().length < 4) { hint.textContent = "Please enter all four digits."; hint.className = "why bad"; return; }
+      try { session = (await ask("/verify", { method: "POST", json: { code: code() } })).session; sessionStorage.setItem(key, session); start(); }
+      catch (error) { if ([404, 410, 423].includes(error.status)) return closed(error.message); hint.textContent = error.message; hint.className = "why bad"; for (const b of boxes) { b.value = ""; b.classList.remove("has"); } boxes[0].focus(); }
+    } }, el("div", { class: "digits" }, boxes), el("button", { class: "btn act wide", type: "submit", text: "Verify code" })),
     el("div", { class: "row" }, send)));
 }
 
 function photoCard(slot) {
-  const note = el("div", { class: `why${slot.state === "rejected" ? " bad" : ""}`, text: slot.state === "rejected" ? `The last photo could not be used: ${slot.reason}` : "No photo yet." });
-  const shot = el("div", { class: "shot", hidden: true }, el("img", { alt: slot.label }), el("div", { class: "over" }));
-  const input = el("input", { type: "file", accept: "image/*", class: "file", onchange: async () => {
+  const bad = slot.state === "rejected";
+  const pill = el("span", { class: "pill" }, el("i", { class: `dot ${bad ? "miss" : "warn"}` }), bad ? "Retake" : "Needed");
+  const note = el("div", { class: `why${bad ? " bad" : ""}`, text: bad ? `The last photo could not be used: ${slot.reason}` : "" });
+  const pic = el("div", { class: "pic" }, icon("camera", 24));
+  const say = (dot, word, text, wrong) => { pill.replaceChildren(el("i", { class: `dot ${dot}` }), word); note.textContent = text; note.className = `why${wrong ? " bad" : ""}`; };
+  const input = el("input", { type: "file", accept: "image/*", class: "file", "aria-label": `Add a photo: ${slot.label}`, onchange: async () => {
     const file = input.files[0];
     if (!file) return;
-    shot.hidden = false; shot.className = "shot"; shot.firstChild.src = URL.createObjectURL(file); shot.lastChild.textContent = "Checking the photo…";
+    pic.replaceChildren(el("img", { src: URL.createObjectURL(file), alt: slot.label }));
+    say("pick", "Checking", "Checking the photo…", false);
     try {
       const out = await ask(`/photo?slot=${encodeURIComponent(slot.id)}`, { method: "POST", body: file, type: file.type || "application/octet-stream" });
-      shot.className = `shot ${out.usable ? "good" : "bad"}`;
-      shot.lastChild.textContent = out.usable ? "Thank you. This photo is good." : out.reason || "This photo could not be used. Please try again.";
-      if (out.usable) { note.textContent = ""; label.hidden = true; card.classList.add("done"); counter(out.wanted.length); }
-      else label.firstChild.textContent = "Take it again";
-    } catch (error) { if (error.status === 401) return start(); shot.className = "shot bad"; shot.lastChild.textContent = error.message; }
+      if (out.usable) { say("ok", "Verified", "Thank you. This photo is good.", false); label.replaceWith(el("span", { class: "done" }, icon("check", 24))); card.classList.add("done"); counter(out.wanted.length); }
+      else { say("miss", "Retake", out.reason || "This photo could not be used. Please try again.", true); label.classList.add("again"); }
+    } catch (error) { if (error.status === 401) return start(); say("miss", "Retake", error.message, true); }
   } });
-  const label = el("label", { class: "btn act" }, "Add photo", input);
-  const card = el("article", { class: "card photo" }, el("h3", { text: slot.label }), note, shot, label);
+  const label = el("label", { class: `snap${bad ? " again" : ""}` }, icon(bad ? "camera" : "plus"), input);
+  const card = el("article", { class: "card ask" }, pic, el("div", { class: "mid" }, el("h2", { text: slot.label }), pill, note), label);
   return card;
 }
-const counter = (n) => top(n ? `${n} photo${n === 1 ? " is" : "s are"} still needed` : "Thank you, everything is in.", n ? "Your installer needs these to plan the work without another visit." : "You can close this page.", n ? "blocked" : "ready");
+const counter = (n) => top(n ? `${n} photo${n === 1 ? "" : "s"} needed` : "Thank you, everything is in.", n ? "Your installer needs these to plan the work without another visit." : "You can close this page.", n ? "blocked" : "ready", total - n);
 
 function closed(message) { top("This link cannot be used", message, "blocked"); $("main").replaceChildren(); }
 
@@ -59,7 +81,9 @@ async function start() {
   let state;
   try { state = await ask(""); } catch (error) { return closed(error.message); }
   if (!state.verified) { session = ""; sessionStorage.removeItem(key); return codeStep(state); }
+  total = Math.max(total, state.wanted.length);
   counter(state.wanted.length);
   $("main").replaceChildren(...state.wanted.map(photoCard));
 }
+$("mark").append(brand(32));
 start();

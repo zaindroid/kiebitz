@@ -58,8 +58,9 @@ the error format, the upload limits and how the access key works. It is generate
 
 | Page | For |
 | --- | --- |
-| `/` | The full checklist with the verdict, quotes, photos, the conversation, and "Play as live visit". |
-| `/visit.html` | The installer's view for a phone: the verdict, then only what is still open, each with one action. |
+| `/` | The start page: begin a new visit, try the demo, or go back to a recent visit. |
+| `/index.html` | The command center: the full checklist with the verdict, quotes, photos, the conversation, and "Play as live visit". |
+| `/visit.html` | The installer's view for a phone: talk, the open photos and answers each with one action, and a conflict settled with one tap. |
 | `/plan.html?visit=<id>` | A floor plan photo, a 3D scan, or rooms walked with the camera, to a 3D model with pins. |
 | `/h/<token>` | The homeowner's page for adding missing photos after the visit. |
 

@@ -12,13 +12,18 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand">Kiebitz</div>
-  <span class="pick" id="name"></span>
+  <a id="mark" href="start.html" aria-label="Start page"></a>
+  <div class="appbar-text"><h1>3D Scan Studio</h1><p class="mono" id="name"></p></div>
   <a class="pick" id="back" href="index.html">Back to the checklist</a>
 </header>
 <main class="plan">
-  <section class="step" id="pick">
-    <h2>1. A photo of the floor plan</h2>
+  <div class="modes" role="tablist" aria-label="How the plan is made">
+    <button type="button" role="tab" id="mode-paper" data-mode="paper" aria-selected="true">Paper plan</button>
+    <button type="button" role="tab" id="mode-scan" data-mode="scan" aria-selected="false">3D scan</button>
+    <button type="button" role="tab" id="mode-walk" data-mode="walk" aria-selected="false">AR walk</button>
+  </div>
+  <section class="step" id="pick" data-for="paper">
+    <h2>A photo of the floor plan</h2>
     <p class="note">Any photo of a plan on paper will do. It does not have to be straight.</p>
     <div class="row">
       <label class="btn act">Choose a photo<input class="file" id="file" type="file" accept="image/*"></label>
@@ -26,8 +31,8 @@
     </div>
     <div class="note" id="pick-note" aria-live="polite"></div>
   </section>
-  <section class="step" id="scan">
-    <h2>Or a 3D scan of the house</h2>
+  <section class="step" id="scan" data-for="scan" hidden>
+    <h2>A 3D scan of the house</h2>
     <p class="note">An OBJ or PLY file from a scanner app, made with a LiDAR phone or from photos. The model then has the real sizes.</p>
     <div class="row">
       <label class="btn act">Choose a scan<input class="file" id="scan-file" type="file" accept=".obj,.ply"></label>
@@ -35,8 +40,8 @@
     </div>
     <div class="note" id="scan-note" aria-live="polite"></div>
   </section>
-  <section class="step" id="trace" hidden>
-    <h2>Or walk the rooms with the camera</h2>
+  <section class="step" id="trace" data-for="walk" hidden>
+    <h2>Walk the rooms with the camera</h2>
     <p class="note">Aim the cross at a corner of the floor and mark it. Go round the room, close it, and go on to the next one.</p>
     <div class="row"><button class="btn act" id="trace-start" type="button">Start walking the rooms</button></div>
     <div class="note" id="trace-note" aria-live="polite"></div>
@@ -53,19 +58,19 @@
       </div>
     </div>
   </section>
-  <section class="step" id="mark" hidden>
-    <h2>2. Mark the four corners of the outer walls</h2>
+  <section class="step" id="align" data-for="paper" hidden>
+    <div class="step-head"><h2>Align corners</h2><button class="link quiet" id="reset" type="button">Reset</button></div>
     <p class="note" id="mark-note">Drag the four dots onto the corners.</p>
     <canvas id="stage" class="stage" width="900" height="600"></canvas>
     <div class="row">
-      <label class="pick">Width of the house in metres <input id="width" type="number" min="1" max="200" step="0.5" value="10"></label>
-      <button class="btn act" id="make" type="button">Make the model</button>
+      <label class="pick">Width in metres <input id="width" type="number" min="1" max="200" step="0.5" value="10"></label>
+      <button class="btn act grow" id="make" type="button">Generate 3D twin</button>
     </div>
     <div class="note" id="make-note" aria-live="polite"></div>
   </section>
   <section class="step twin" id="twin" hidden></section>
   <section class="step" id="names" hidden>
-    <h2>Room names</h2>
+    <h2>Rooms</h2>
     <p class="note">Pins are placed by the room's name: the meter cabinet in the hall, the indoor unit in the boiler room, the narrow passage on the stairs.</p>
     <div class="names" id="name-list"></div>
   </section>

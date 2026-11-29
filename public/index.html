@@ -11,17 +11,20 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand">Kiebitz</div>
+  <a id="mark" href="start.html" aria-label="Start page"></a>
+  <div class="appbar-text"><h1>Command Center</h1><p class="mono" id="sub"></p></div>
   <label class="pick">Visit <select id="visit"></select></label>
-  <button class="btn ghost" id="new" type="button">New visit</button>
-  <button class="btn" id="play" type="button">Play as live visit</button>
+  <button class="btn" id="new" type="button">+ Visit</button>
+  <button class="btn ghost round" id="play" type="button">Play as live visit</button>
   <label class="pick">Speed <select id="speed"><option value="15">15x</option><option value="30" selected>30x</option><option value="60">60x</option><option value="120">120x</option></select></label>
   <span class="clock" id="clock"></span>
   <a class="pick" href="visit.html">Installer view</a>
   <a class="pick" id="plan-link" href="plan.html">Floor plan</a>
   <span class="timing" id="timing"></span>
 </header>
+<section class="metrics" id="metrics" aria-label="How the visit stands"></section>
 <section class="verdict" id="verdict" aria-live="polite"></section>
+<section class="evidence" id="evidence" aria-label="Add evidence" hidden></section>
 <section class="twin" id="twin" hidden></section>
 <main class="cols">
   <div class="checklist" id="checklist"></div>
@@ -35,6 +38,6 @@
     </form>
   </aside>
 </main>
-<script src="app.js"></script>
+<script type="module" src="app.js"></script>
 </body>
 </html>

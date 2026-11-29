@@ -52,12 +52,12 @@ test("server: an unexpected failure is answered with a plain sentence, never a s
 });
 
 test("repository: no key value from .env is in any tracked file, and the pages have no inline scripts or styles", () => {
-  for (const page of ["index.html", "visit.html", "home.html", "plan.html"]) {
+  for (const page of ["index.html", "visit.html", "home.html", "plan.html", "start.html"]) {
     const html = readFileSync(new URL(`../public/${page}`, import.meta.url), "utf8");
     assert.equal(/<script(?![^>]*\bsrc=)[^>]*>/.test(html), false, `${page} has an inline script`);
     assert.equal(/\sstyle=|<style\b|\son[a-z]+=/.test(html), false, `${page} has inline style or an event attribute`);
   }
-  for (const file of ["app.js", "visit.js", "home.js", "plan.js", "twin.js", "dom.js", "open.js", "providers.js", "queue.js", "audio.js", "map.js", "where.js", "pose.js", "locate.js"]) {
+  for (const file of ["app.js", "visit.js", "home.js", "plan.js", "start.js", "icons.js", "twin.js", "dom.js", "open.js", "providers.js", "queue.js", "audio.js", "map.js", "where.js", "pose.js", "locate.js"]) {
     assert.equal(/\.innerHTML|\.outerHTML|insertAdjacentHTML|document\.write/.test(readFileSync(new URL(`../public/${file}`, import.meta.url), "utf8")), false, `${file} builds markup from text`);
   }
   const env = new URL("../.env", import.meta.url);
