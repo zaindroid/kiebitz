@@ -148,9 +148,9 @@ export function scanFigure(buf, { up = null, title = "Scan" } = {}) {
   // A wall is scanned from both of its sides, so the hollow between its two faces is shut in as well.
   // Such a strip is not a room: a room is at least 0.7 m across and 1.5 m2.
   const wide = (poly) => { const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]), w = Math.max(...xs) - Math.min(...xs), d = Math.max(...ys) - Math.min(...ys); return area(poly) / Math.max(w, d); };
-  const rooms = roomsFromGrid({ wall: grid.wall, W: grid.W, H: grid.H, sx: grid.cell, sy: grid.cell }, { gapMax: Math.round(1.3 / grid.cell), minShare: 0.002, maxRooms: 60, edgeIsWall: false })
-    .filter((poly) => area(poly) >= 1.5 && wide(poly) >= 0.7).slice(0, 24);
+  const all = roomsFromGrid({ wall: grid.wall, W: grid.W, H: grid.H, sx: grid.cell, sy: grid.cell }, { gapMax: Math.round(1.3 / grid.cell), minShare: 0.002, maxRooms: 60, edgeIsWall: false });
+  const rooms = all.filter((poly) => area(poly) >= 1.5 && wide(poly) >= 0.7).slice(0, 24);
   if (!rooms.length) throw fail("No closed rooms were found in this scan. It needs the walls of at least one room all the way round.", 422);
-  const figure = planFigure({ width: grid.width, height: grid.depth, rooms, widthMetres: grid.width, title });
+  const figure = planFigure({ width: grid.width, height: grid.depth, rooms, openings: all.openings, widthMetres: grid.width, title });
   return { figure, info: { kind: scan.kind, points: scan.points.length / 3, triangles: scan.faces.length / 3, up: grid.upAxis, width: +grid.width.toFixed(2), depth: +grid.depth.toFixed(2), height: +grid.height.toFixed(2), cell: +grid.cell.toFixed(3), rooms: rooms.length } };
 }

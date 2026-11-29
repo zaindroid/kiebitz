@@ -16,7 +16,7 @@ import { createLinks, createVerifier } from "./core/homeowner.mjs";
 import { createHash } from "node:crypto";
 import { svgPolygons, findRooms, planFigure, tracedFigure } from "./twin/plan.mjs";
 import { buildTwin } from "./twin/build-twin.mjs";
-import { planPins, suggestCorners } from "./core/pins.mjs";
+import { planPins, suggestCorners, readDoors } from "./core/pins.mjs";
 import { nodeVectoriser } from "./core/vector.mjs";
 import { createRunLog } from "./core/runlog.mjs";
 import { createPositions, locate, outlineOf, SOURCES } from "./core/position.mjs";
@@ -435,10 +435,12 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       let labels = [];
       try { labels = JSON.parse(url.searchParams.get("labels") || "[]"); } catch { /* no labels */ }
       labels = (Array.isArray(labels) ? labels : []).filter((l) => typeof l?.name === "string" && Number.isFinite(l.x) && Number.isFinite(l.y)).slice(0, 30).map((l) => ({ name: l.name.slice(0, 40), x: l.x, y: l.y }));
-      const traced = svgPolygons(await vectorise(`data:${type.mime};base64,${body.toString("base64")}`, { visit: id }));
-      const figure = planFigure({ ...traced, rooms: findRooms(traced), widthMetres, labels, title: store.get(id).name });
+      // the walls are traced, and at the same time a vision model says where it sees doors: the two are compared
+      const [svg, doors] = await Promise.all([vectorise(`data:${type.mime};base64,${body.toString("base64")}`, { visit: id }), readDoors({ buf: body, mime: type.mime, generate, info: { visit: id } })]);
+      const traced = svgPolygons(svg);
+      const figure = planFigure({ ...traced, rooms: findRooms(traced), widthMetres, labels, doors, title: store.get(id).name });
       store.update(id, { plan: { figure, manual: {}, at: new Date().toISOString() } });
-      send(res, 201, { rooms: figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })) });
+      send(res, 201, { rooms: figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })), doorways: figure.doorways });
     }],
     // a 3D scan of the house (OBJ or PLY from a scanner app) instead of a paper plan: the model is in real metres
     ["POST", /^\/api\/visits\/([a-z0-9-]+)\/scan$/, async (req, res, [id], url) => {

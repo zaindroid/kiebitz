@@ -1,13 +1,43 @@
-// Walls, doors and windows for a plan whose rooms are known as outlines in metres.
+// Walls for a plan whose rooms are known as outlines in metres.
 // A plan photo, a scan and a walked plan all give rooms as the floor inside the walls; this file puts the
 // walls around them at the usual German sizes: 2.50 m from floor to ceiling, outer walls 30 cm, inner
-// walls 11.5 cm, doors 88.5 x 201 cm (DIN 18101), windows from 90 cm to 2.10 m.
-// Doors and windows are not read from the plan: a door is placed between neighbouring rooms so every room
-// can be reached from the entrance, a front door on an outer wall of the entrance, and windows on the
-// longer stretches of outer wall.
+// walls 11.5 cm. Doorways are left open, full height, where the plan has them: the gaps in the drawn walls
+// that the room finder closed, checked against the doors a vision model sees on the same plan. Nothing is
+// made up: no windows, and no door where the plan shows none.
 
-export const SIZES = { height: 2.5, outer: 0.3, inner: 0.115, door: 0.885, doorTop: 2.01, frontDoor: 1.01, window: 1.26, sill: 0.9, windowTop: 2.1, near: 0.6, minShared: 0.3 };
-const COLOURS = { outer: "#e6e1d8", inner: "#f4f2ee", glass: "#b9d7ea" };
+export const SIZES = { height: 2.5, outer: 0.3, inner: 0.115, door: 0.885, near: 0.6, minShared: 0.3, reach: 0.35 };
+const COLOURS = { outer: "#e6e1d8", inner: "#f4f2ee" };
+
+/**
+ * The doorways of a plan, in metres: `found` are the gaps in its drawn walls ([x0, y0, x1, y1]), `seen` the
+ * doors a vision model points at ({x, y}). A gap with a door seen at it is confirmed; a door seen where no
+ * gap was found becomes a doorway of the usual width there, since a door drawn as a thin line or an arc can
+ * hide the gap; a gap no door was seen at is kept as well, since an open passage has no door to see.
+ */
+export function checkDoorways(found, seen) {
+  const near = (o, d) => d.x >= o[0] - SIZES.reach && d.x <= o[2] + SIZES.reach && d.y >= o[1] - SIZES.reach && d.y <= o[3] + SIZES.reach;
+  const used = new Set(), openings = found.map((o) => o.slice());
+  let confirmed = 0;
+  found.forEach((o) => { const d = seen.findIndex((s, i) => !used.has(i) && near(o, s)); if (d >= 0) { used.add(d); confirmed++; } });
+  const added = seen.filter((_, i) => !used.has(i));
+  for (const d of added) openings.push([d.x - SIZES.door / 2, d.y - SIZES.door / 2, d.x + SIZES.door / 2, d.y + SIZES.door / 2]);
+  return { openings, counts: { fromWalls: found.length, seen: seen.length, confirmed, onlyInWalls: found.length - confirmed, onlySeen: added.length } };
+}
+
+/** The stretches of a wall line (from p along u, length len) that pass through a doorway, as [{at, w}]. */
+function doorwaysAlong(p, u, len, openings) {
+  const out = [];
+  for (const [x0, y0, x1, y1] of openings) {
+    let lo = 0, hi = len;
+    for (const [a, d, min, max] of [[p[0], u[0], x0 - 0.2, x1 + 0.2], [p[1], u[1], y0 - 0.2, y1 + 0.2]]) {
+      if (Math.abs(d) < 1e-9) { if (a < min || a > max) { lo = 1; hi = 0; } continue; }
+      const t0 = (min - a) / d, t1 = (max - a) / d;
+      lo = Math.max(lo, Math.min(t0, t1)); hi = Math.min(hi, Math.max(t0, t1));
+    }
+    if (hi - lo >= 0.5) out.push({ at: lo, w: hi - lo });
+  }
+  return out;
+}
 const r2 = (v) => +v.toFixed(3);
 
 /**
@@ -65,7 +95,7 @@ function uncovered(len, covered) {
 
 /**
  * One straight wall from point p (along direction u) of length len, centred on that line, thickness t,
- * with openings [{at, w, kind: "door" | "window"}] measured from p. Returns solids for figure-kit.
+ * with doorways [{at, w}] measured from p left open from floor to ceiling. Returns solids for figure-kit.
  */
 function wallSolids(p, u, len, t, openings, colour, z0) {
   const n = [-u[1], u[0]], out = [];
@@ -79,11 +109,6 @@ function wallSolids(p, u, len, t, openings, colour, z0) {
     const s0 = Math.max(from, o.at), s1 = Math.min(len, o.at + o.w);
     if (s1 - s0 < 0.3) continue;
     piece(from, s0, 0, SIZES.height);
-    if (o.kind === "window") {
-      piece(s0, s1, 0, SIZES.sill);
-      piece(s0, s1, SIZES.windowTop, SIZES.height);
-      piece(s0, s1, SIZES.sill, SIZES.windowTop, Math.min(0.03, t / 3), COLOURS.glass);
-    } else piece(s0, s1, o.top, SIZES.height);
     from = s1;
   }
   piece(from, len, 0, SIZES.height);
@@ -91,10 +116,11 @@ function wallSolids(p, u, len, t, openings, colour, z0) {
 }
 
 /**
- * Walls for rooms [{id, name, points}] in metres. Returns {byRoom: {roomId: [solids]}, doors, windows}.
- * Two rooms whose edges run side by side within 60 cm share one inner wall, set in the gap between them.
+ * Walls for rooms [{id, name, points}] in metres, with `openings` ([x0, y0, x1, y1] in metres) left open.
+ * Returns {byRoom: {roomId: [solids]}, openings: how many doorways went into a wall}. Two rooms whose edges
+ * run side by side within 60 cm share one inner wall, set in the gap between them.
  */
-export function wallsFor(rooms, { z0 = 0.1 } = {}) {
+export function wallsFor(rooms, { z0 = 0.1, openings: doorways = [] } = {}) {
   const edges = rooms.flatMap((r) => edgesOf(r.points, r.id));
   const shared = []; // {e, f, s0, s1} on edge e, with f the other room's edge
   for (let i = 0; i < edges.length; i++) for (let j = i + 1; j < edges.length; j++) {
@@ -109,43 +135,24 @@ export function wallsFor(rooms, { z0 = 0.1 } = {}) {
     shared.push({ e, f, s0, s1, gap: Math.abs((gap + gapB) / 2) });
   }
 
-  // doors: from the entrance, one door into each room it is not yet joined to, on their longest shared wall
-  const byPair = new Map();
-  for (const w of shared) { const key = [w.e.room, w.f.room].sort().join("|"); if (!byPair.has(key) || byPair.get(key).s1 - byPair.get(key).s0 < w.s1 - w.s0) byPair.set(key, w); }
-  const neighbours = (id) => [...byPair.keys()].filter((k) => k.split("|").includes(id)).length;
-  const start = rooms.find((r) => /hall|corridor|entrance|flur|diele|eingang/i.test(r.name || "")) || rooms.slice().sort((a, b) => neighbours(b.id) - neighbours(a.id))[0];
-  const reached = new Set([start?.id]), doorWalls = new Set();
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const [key, w] of [...byPair].sort((x, y) => (y[1].s1 - y[1].s0) - (x[1].s1 - x[1].s0))) {
-      const [a, b] = key.split("|");
-      if (reached.has(a) === reached.has(b) || w.s1 - w.s0 < SIZES.door + 0.2) continue;
-      reached.add(a); reached.add(b); doorWalls.add(w); grew = true;
-    }
-  }
-
-  const byRoom = Object.fromEntries(rooms.map((r) => [r.id, []])), counts = { doors: 0, windows: 0 };
+  const byRoom = Object.fromEntries(rooms.map((r) => [r.id, []])), gaps = (p, u, len) => doorwaysAlong(p, u, len, doorways);
+  let count = 0;
   for (const w of shared) {
-    const { e, s0, s1 } = w, t = Math.min(0.3, Math.max(SIZES.inner, w.gap)), mid = (s0 + s1) / 2;
+    const { e, s0, s1 } = w, t = Math.min(0.3, Math.max(SIZES.inner, w.gap));
     const p = [e.a[0] + e.u[0] * s0 + e.inward[0] * -(w.gap / 2), e.a[1] + e.u[1] * s0 + e.inward[1] * -(w.gap / 2)];
-    const openings = doorWalls.has(w) ? [{ at: mid - s0 - SIZES.door / 2, w: SIZES.door, kind: "door", top: SIZES.doorTop }] : [];
-    counts.doors += openings.length;
-    byRoom[e.room].push(...wallSolids(p, e.u, s1 - s0, t, openings, COLOURS.inner, z0));
+    const open = gaps(p, e.u, s1 - s0);
+    count += open.length;
+    byRoom[e.room].push(...wallSolids(p, e.u, s1 - s0, t, open, COLOURS.inner, z0));
   }
 
   // outer walls: what no neighbour covers, just outside the room
-  let front = false;
   const outer = edges.flatMap((e) => uncovered(e.len, e.covered).map(([s0, s1]) => ({ e, s0, s1 }))).sort((x, y) => (y.s1 - y.s0) - (x.s1 - x.s0));
   for (const { e, s0, s1 } of outer) {
-    const t = SIZES.outer, reach = t, len = s1 - s0, room = rooms.find((r) => r.id === e.room), openings = [];
+    const t = SIZES.outer, reach = t, len = s1 - s0;
     const p = [e.a[0] + e.u[0] * (s0 - reach) - e.inward[0] * t / 2, e.a[1] + e.u[1] * (s0 - reach) - e.inward[1] * t / 2];
-    if (!front && e.room === start?.id && len >= SIZES.frontDoor + 0.4) { openings.push({ at: reach + (len - SIZES.frontDoor) / 2, w: SIZES.frontDoor, kind: "door", top: SIZES.doorTop }); front = true; counts.doors++; }
-    else if (len >= 1.8 && !/stair|treppe/i.test(room?.name || "")) {
-      const n = Math.max(1, Math.floor(len / 3)), step = len / n;
-      for (let k = 0; k < n; k++) openings.push({ at: reach + step * k + (step - SIZES.window) / 2, w: SIZES.window, kind: "window" });
-      counts.windows += n;
-    }
-    byRoom[e.room].push(...wallSolids(p, e.u, len + reach * 2, t, openings, COLOURS.outer, z0));
+    const open = gaps(p, e.u, len + reach * 2);
+    count += open.length;
+    byRoom[e.room].push(...wallSolids(p, e.u, len + reach * 2, t, open, COLOURS.outer, z0));
   }
-  return { byRoom, ...counts };
+  return { byRoom, openings: count };
 }

@@ -8,7 +8,7 @@
 //
 // Everything except vectorise() is plain code without Node or browser APIs, so the page imports this
 // same file for the warp. The SVG is never put into a page: only numbers are read out of it.
-import { wallsFor, cleanOutline } from "./walls.mjs";
+import { wallsFor, cleanOutline, checkDoorways } from "./walls.mjs";
 
 // ---- 2. warp ----
 /** Solves the 8 unknowns of the homography that maps the four `from` points onto the four `to` points. */
@@ -207,6 +207,8 @@ export function roomsFromWalls({ width, height, polygons, dark = [] }, { cells =
 
 /**
  * Rooms from a grid of wall cells (1 = wall), whatever the grid was made from: a traced plan or a 3D scan.
+ * The doorways that were closed to find the rooms come back on the list as `openings`: rectangles
+ * [x0, y0, x1, y1] in the units of the plan.
  * `sx` and `sy` are the size of one cell. With `edgeIsWall` the edge of the grid closes rooms off (a plan cut
  * at its outer walls); without it, a space that reaches the edge is the outside and is not a room (a scan).
  */
@@ -217,7 +219,7 @@ export function roomsFromGrid({ wall, W, H, sx, sy }, { gapMax = Math.round(W * 
   runs.sort((a, b) => a - b);
   const thick = Math.max(2, runs[Math.floor(runs.length * 0.3)] || 3), reach = thick * 3;
   // close door openings: a gap in a wall, with the same wall running on for a while on both sides of it
-  const closed = wall.slice();
+  const closed = wall.slice(), doorway = new Uint8Array(W * H);
   const closeLine = (len, at) => {
     // a wall that stops just short of the edge of the picture runs on to the edge: the plan was cut at its outer walls
     const edge = edgeIsWall ? Math.round(len * 0.05) : 0;
@@ -233,13 +235,30 @@ export function roomsFromGrid({ wall, W, H, sx, sy }, { gapMax = Math.round(W * 
       if (next < len && next - end - 1 <= thick) for (let k = end + 1; k < next; k++) at(k, true); // a slit where two walls meet
       else if (next < len && next - end - 1 <= gapMax && end - x + 1 >= reach) {
         let far = next; while (far + 1 < len && at(far + 1)) far++;
-        if (far - next + 1 >= reach) for (let k = end + 1; k < next; k++) at(k, true);
+        if (far - next + 1 >= reach) for (let k = end + 1; k < next; k++) at(k, true, true);
       }
       x = end + 1;
     }
   };
-  for (let y = 0; y < H; y++) closeLine(W, (x, set) => (set ? (closed[y * W + x] = 1) : wall[y * W + x]));
-  for (let x = 0; x < W; x++) closeLine(H, (y, set) => (set ? (closed[y * W + x] = 1) : wall[y * W + x]));
+  for (let y = 0; y < H; y++) closeLine(W, (x, set, door) => (set ? ((closed[y * W + x] = 1), door && (doorway[y * W + x] = 1)) : wall[y * W + x]));
+  for (let x = 0; x < W; x++) closeLine(H, (y, set, door) => (set ? ((closed[y * W + x] = 1), door && (doorway[y * W + x] = 1)) : wall[y * W + x]));
+  // the doorways, each a patch of cells: its rectangle
+  const openings = [], seenDoor = new Uint8Array(W * H);
+  for (let s = 0; s < W * H; s++) {
+    if (!doorway[s] || seenDoor[s]) continue;
+    let x0 = W, y0 = H, x1 = -1, y1 = -1;
+    const stack = [s];
+    seenDoor[s] = 1;
+    while (stack.length) {
+      const c = stack.pop(), x = c % W, y = (c - x) / W;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy, n = ny * W + nx;
+        if (nx >= 0 && ny >= 0 && nx < W && ny < H && doorway[n] && !seenDoor[n]) { seenDoor[n] = 1; stack.push(n); }
+      }
+    }
+    if (Math.max(x1 - x0, y1 - y0) + 1 >= thick * 2) openings.push([x0 * sx, y0 * sy, (x1 + 1) * sx, (y1 + 1) * sy]);
+  }
   // the spaces that are left
   const label = new Int32Array(W * H), rooms = [];
   for (let start = 0; start < W * H; start++) {
@@ -285,7 +304,9 @@ export function roomsFromGrid({ wall, W, H, sx, sy }, { gapMax = Math.round(W * 
     const poly = simplify(ring, Math.max(sx, sy) * 1.6);
     if (poly.length >= 3) out.push(poly);
   });
-  return out.sort((p, q) => centre(p)[1] - centre(q)[1] || centre(p)[0] - centre(q)[0]).slice(0, maxRooms);
+  const found = out.sort((p, q) => centre(p)[1] - centre(q)[1] || centre(p)[0] - centre(q)[0]).slice(0, maxRooms);
+  found.openings = openings;
+  return found;
 }
 
 /** Rooms, whichever way the plan was traced: from its walls when it has them, else from the room shapes. */
@@ -302,9 +323,11 @@ const FLOORS = ["#d9e4f2", "#dcebdc", "#f1e7c9", "#efd9d3", "#e1e4ea", "#e9e5da"
  * the plan is in reality; `labels` are names read off the plan, each with a point in the flat picture
  * ({name, x, y} with x and y from 0 to 1), and a room takes the name whose point lies inside it.
  */
-export function planFigure({ width, height, rooms, widthMetres = 10, labels = [], names = [], title = "Floor plan" }) {
+export function planFigure({ width, height, rooms, widthMetres = 10, labels = [], names = [], title = "Floor plan", openings = rooms.openings || [], doors = [] }) {
   if (!rooms.length) throw Object.assign(new Error("No rooms were found in this plan."), { status: 422, plain: true });
   const k = widthMetres / width, r2 = (v) => +(v * k).toFixed(2);
+  // the doorways: those in the drawn walls, checked against the doors a vision model sees ({x, y} from 0 to 1)
+  const checked = checkDoorways(openings.map((o) => o.map((v) => v * k)), doors.map((d) => ({ x: d.x * width * k, y: d.y * height * k })));
   const used = new Set();
   const parts = rooms.map((poly) => cleanOutline(poly, 0.3 / k)).map((poly, i) => { // 30 cm, in the units of the plan
     const label = labels.find((l) => !used.has(l) && inside([l.x * width, l.y * height], poly));
@@ -315,10 +338,10 @@ export function planFigure({ width, height, rooms, widthMetres = 10, labels = []
       solids: [{ shape: "prism", points: poly.map(([x, y]) => [r2(x), r2(y)]), z: 0.1, h: 0.04, color: FLOORS[i % FLOORS.length] }] };
   });
   // walls, doors and windows around the rooms, at German standard sizes
-  const walls = wallsFor(parts.map((p) => ({ id: p.id, name: p.name, points: p.solids[0].points })));
+  const walls = wallsFor(parts.map((p) => ({ id: p.id, name: p.name, points: p.solids[0].points })), { openings: checked.openings });
   for (const p of parts) p.solids.push(...walls.byRoom[p.id]);
   parts.unshift({ id: "base", name: "Plan", role: "The outline of the plan.", ghost: true, solids: [{ shape: "box", x: 0, y: 0, z: 0, w: r2(width), d: r2(height), h: 0.1, look: "base" }] });
-  return { title, units: "m", parts, view: { rotate: -35, tilt: 50 }, openings: { doors: walls.doors, windows: walls.windows } };
+  return { title, units: "m", parts, view: { rotate: -35, tilt: 50 }, doorways: { ...checked.counts, inWalls: walls.openings } };
 }
 
 /**

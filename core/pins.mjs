@@ -73,3 +73,23 @@ export async function suggestCorners({ buf, mime, generate, info = {} }) {
   const first = round.reduce((best, p, i) => (p[0] + p[1] < round[best][0] + round[best][1] ? i : best), 0);
   return { corners: [...round.slice(first), ...round.slice(0, first)], labels, guessed: true };
 }
+
+const DOORS_SCHEMA = { type: "OBJECT", required: ["doors"], properties: {
+  doors: { type: "ARRAY", items: { type: "OBJECT", required: ["x", "y"], properties: { x: { type: "NUMBER" }, y: { type: "NUMBER" } } } } } };
+const DOORS_ASK = "This is a floor plan, flattened so that it fills the picture. Find every door drawn on it: a gap in a wall, "
+  + "usually with a door leaf and the arc it swings through. Give the middle of each doorway, where it passes through the wall, "
+  + "as fractions of the picture from 0 to 1: x across from the left, y down from the top. Include the front door and doors between rooms. "
+  + "Do not list windows, and do not guess: leave out anything you are not sure is a door.";
+
+/**
+ * The flattened plan -> the doors a vision model sees on it, [{x, y}] as fractions of the picture.
+ * Used to check the doorways found in the drawn walls; when the model cannot be reached the list is empty.
+ */
+export async function readDoors({ buf, mime, generate, info = {} }) {
+  if (!generate) return [];
+  try {
+    const answer = await generate({ model: "gemini-4-hydrogen", parts: [{ text: DOORS_ASK }, { inlineData: { mimeType: mime, data: buf.toString("base64") } }], schema: DOORS_SCHEMA, info: { ...info, pass: "plan-doors" } });
+    const ok = (v) => typeof v === "number" && v >= 0 && v <= 1;
+    return (Array.isArray(answer?.doors) ? answer.doors : []).filter((d) => ok(d?.x) && ok(d?.y)).slice(0, 60).map((d) => ({ x: d.x, y: d.y }));
+  } catch { return []; }
+}
