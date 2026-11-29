@@ -10,7 +10,7 @@ import { runLive } from "./core/live.mjs";
 import { createStore, transcriptOf, parseLines } from "./core/store.mjs";
 import { createListener } from "./core/listen.mjs";
 import { createSpeaker } from "./core/speak.mjs";
-import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply, messageReply, messageFacts, unfitMessage, greeting, bookingLines } from "./core/whatsapp.mjs";
+import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply, messageReply, messageFacts, unfitMessage, greeting, bookingLines, nextThings, askBack, pickOption } from "./core/whatsapp.mjs";
 import { sniff } from "./core/uploads.mjs";
 import { createLinks, createVerifier } from "./core/homeowner.mjs";
 import { createHash } from "node:crypto";
@@ -192,6 +192,14 @@ export function createApp({ decide, generate = null, listen = null, speak = null
   /** A webhook is taken only when Vonage signed it, or when it carries the shared secret in its address. */
   const fromVonage = (req, url, body) => signedByVonage(req.headers.authorization, body, signatureSecret) || sameSecret(url.searchParams.get("key"), webhookSecret);
   const listed = new Map(); // visit id -> the open items the last reply listed
+  // a question the assistant asked back on WhatsApp and is waiting on: visit id -> {kind, label, options, file, until}
+  const pending = new Map();
+  const optionsFor = (blocker) => { // the fixed answers of a checklist question, or null when it is free text
+    const item = items.find((i) => i.id === blocker.id);
+    if (item?.type === "Radio") return item.parts.map((p) => ({ label: String(p.text).replace(/<[^>]+>|\*\*/g, "").trim() }));
+    if (items.some((i) => i.type === "Checkbox" && i.parts.some((p) => p.id === blocker.id))) return [{ label: "Yes" }, { label: "No" }];
+    return null;
+  };
   async function inbound(req, url) {
     const body = await readBody(req, 256 * 1024);
     if (!fromVonage(req, url, body)) throw fail(401, "This request is not signed.");
@@ -204,23 +212,56 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     const sender = String(msg.profile?.name || "Customer").slice(0, 60), at = String(msg.timestamp || new Date().toISOString()).slice(0, 40);
     const mediaUrl = msg.message_type === "image" ? msg.image?.url : msg.message_type === "audio" ? msg.audio?.url : null;
     const media = mediaUrl && whatsapp ? await whatsapp.fetchMedia(mediaUrl, msg.message_type === "image" ? LIMITS.photo : LIMITS.audio) : null;
-    const text = msg.message_type === "text" ? String(msg.text ?? "") : String(msg.image?.caption ?? "");
+    let text = (msg.message_type === "text" ? String(msg.text ?? "") : String(msg.image?.caption ?? "")).trim();
     const greeted = !!visit.greetedAt || visit.sources.some((x) => /^whatsapp/.test(x.origin || ""));
     const before = (engine.peek(visit.id) || await engine.get(visit.id).catch(() => null))?.result || null, had = new Set(visit.sources.map((x) => x.id));
-    const added = await takeMessage(visit.id, { sender, at, text: text.trim(), media, uuid });
-    if (!added.messages && !added.photos && !added.voice) return { ignored: true };
-    // answer with what is still missing, once the visit has been worked out again
-    // answer with what this message did, and with the list of what is missing only when that list has changed
-    const file = added.photos ? store.get(visit.id).sources.find((x) => !had.has(x.id) && x.file)?.file || null : null;
+
+    // is this the answer to a question the assistant asked back?
+    const wait = pending.get(visit.id), live = wait && wait.until > Date.now() && msg.message_type === "text" && text ? wait : null;
+    pending.delete(visit.id);
+    let file = null, added = null;
+    if (live?.kind === "slot") { // "which photo is it?"
+      const choice = pickOption(live.options, text);
+      if (choice) {
+        const source = visit.sources.find((x) => x.file === live.file);
+        if (choice.id && source) { source.slot = choice.id; store.update(visit.id, { sources: visit.sources }); seen.delete(`${visit.id}/${source.id}`); file = live.file; added = { messages: 0, photos: 1, voice: 0, skipped: 0 }; text = ""; }
+        else { if (whatsapp) whatsapp.send(msg.from, "No problem, thanks.").catch(quiet); return { ok: true, visit: visit.id, messages: 0, photos: 0, voice: 0, skipped: 0 }; }
+      }
+    } else if (live?.kind === "ask") { // "please pick one" or "please reply with just the answer"
+      const choice = live.options ? pickOption(live.options, text) : { label: text };
+      if (choice) text = `${live.label}: ${choice.label}${/[.!?]$/.test(choice.label) ? "" : "."}`;
+    }
+    if (!added) {
+      added = await takeMessage(visit.id, { sender, at, text, media, uuid });
+      if (!added.messages && !added.photos && !added.voice) return { ignored: true };
+      file = added.photos ? store.get(visit.id).sources.find((x) => !had.has(x.id) && x.file)?.file || null : null;
+    }
+    // answer with what this message did; when it could not be placed, ask back with a few numbered choices
     engine.touch(visit.id).then(() => {
       const data = engine.peek(visit.id);
       if (!data) return null;
-      const first = !greeted; // their first message: say who is answering, and show the whole list
+      const first = !greeted; // their first message: say who is answering
       if (first) store.update(visit.id, { greetedAt: new Date().toISOString() });
       const open = data.result.verdict.blockers.map((b) => b.id).join(","), repeat = !first && listed.get(visit.id) === open;
       listed.set(visit.id, open);
-      notify(visit.id, { source: "whatsapp", sender, kind: file ? "photo" : added.voice ? "voice" : "text", text: text.trim().slice(0, 200), file, ...messageFacts({ before, after: data.result, file }) });
-      return whatsapp ? whatsapp.send(msg.from, messageReply({ before, after: data.result, file, text: text.trim(), repeat, hello: first ? `Hi ${sender.split(/\s+/)[0]}, this is the assistant of your installer.` : "" })) : null;
+      const facts = messageFacts({ before, after: data.result, file });
+      notify(visit.id, { source: "whatsapp", sender, kind: file ? "photo" : added.voice ? "voice" : "text", text: text.slice(0, 200), file, ...facts });
+      if (!whatsapp) return null;
+      const hello = first ? `Hi ${sender.split(/\s+/)[0]}, this is the assistant of your installer.` : "";
+      const next = nextThings(data.result, 8), until = Date.now() + 15 * 60 * 1000;
+      if (file && !facts.fits && facts.usable !== false) { // a photo the check could not place: let the sender say what it shows
+        const options = [...next.filter((b) => b.kind === "photo").slice(0, 3).map((b) => ({ id: b.id, label: b.label.split(": ").pop() })), { id: null, label: "None of these" }];
+        if (options.length > 1) { pending.set(visit.id, { kind: "slot", file, options, until }); return whatsapp.send(msg.from, [hello, askBack("Thanks for the photo. Which one is it?", options)].filter(Boolean).join("\n\n")); }
+      }
+      if (!file && text && !facts.noted.length && !/^\s*(list|status|what is missing|\?)\s*$/i.test(text)) { // words that answered nothing: ask one question properly
+        const ask = next.find((b) => b.kind !== "photo");
+        if (ask) {
+          const label = ask.label.split(": ").pop().replace(/[?.]+$/, ""), options = optionsFor(ask);
+          pending.set(visit.id, { kind: "ask", label, options, until });
+          return whatsapp.send(msg.from, [hello, askBack(`I could not match that to the checklist. ${label}?`, options)].filter(Boolean).join("\n\n"));
+        }
+      }
+      return whatsapp.send(msg.from, messageReply({ before, after: data.result, file, text, repeat, hello }));
     }).catch((error) => console.error(error.message || error));
     return { ok: true, visit: visit.id, ...added };
   }

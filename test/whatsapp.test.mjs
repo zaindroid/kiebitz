@@ -174,3 +174,26 @@ test("a booking opens the visit with what the customer answered there, and greet
     assert.deepEqual([quiet.status, quiet.data.greeted, replies.length], [201, false, 2]);
   } finally { await t.close(); }
 });
+
+test("an answer or a photo that cannot be placed is asked back with numbered choices, and the number settles it", async () => {
+  const replies = [];
+  const whatsapp = { send: async (to, text) => { replies.push(text); return { sent: true }; }, fetchMedia: async () => fakePhoto("nothing useful") };
+  const t = await startApp({ whatsapp, webhookSecret: "k" });
+  try {
+    const made = await t.call("/api/bookings", { method: "POST", json: { name: "Peter", phone: "+49 170 7654321" } });
+    const say = async (message) => {
+      const n = replies.length;
+      await t.call("/webhooks/inbound?key=k", { method: "POST", body: JSON.stringify({ channel: "whatsapp", from: "491707654321", profile: { name: "Peter" }, message_uuid: "u" + n, ...message }), headers: { "content-type": "application/json" } });
+      await until(() => replies.length > n);
+      return replies.at(-1);
+    };
+    // words that fit no option: the question is put with its options
+    assert.equal(await say({ message_type: "text", text: "Saturday works for us" }), "I could not match that to the checklist. Tile type?\n1. Pantile\n2. Flat tile\nReply with the number.");
+    assert.equal(await say({ message_type: "text", text: "1" }), "✅ Tile type: Pantile\n\nNext:\n☐ Photo: Roof surfaces");
+    // a photo the check cannot place: the sender says which one it is
+    assert.equal(await say({ message_type: "image", image: { url: "https://api.nexmo.com/v1/files/abc" } }), "Thanks for the photo. Which one is it?\n1. Roof surfaces\n2. None of these\nReply with the number.");
+    assert.equal(await say({ message_type: "text", text: "1" }), "✅ Photo: Roof surfaces\n\n✅ That is everything. Thank you!");
+    const data = (await t.call(`/api/visits/${made.data.id}`)).data;
+    assert.equal(Object.values(data.result.slots).find((slot) => slot.label === "Roof: Roof surfaces").state, "filled");
+  } finally { await t.close(); }
+});

@@ -180,6 +180,14 @@ export function bookingLines({ name = "", answers = {}, notes = "" } = {}) {
   return lines;
 }
 
+/** A question back to the sender. With options they are numbered, to be answered with the number; without, a plain answer is asked for. */
+export const askBack = (question, options) => (options?.length ? [question, ...options.map((o, i) => `${i + 1}. ${o.label}`), "Reply with the number."].join("\n") : `${question}\nPlease reply with just the answer.`);
+/** The option a reply means: its number, or its text. Null when it is neither. */
+export function pickOption(options, text) {
+  const said = String(text ?? "").trim().replace(/[.)\s]+$/, "").toLowerCase(), n = /^\d{1,2}$/.test(said) ? Number(said) : 0;
+  return (n ? options[n - 1] : options.find((o) => o.label.toLowerCase() === said)) || null;
+}
+
 /** The message to the sender when the installer has marked a photo as not right. */
 export const unfitMessage = (slotLabel, reason) => `The photo you sent${slotLabel ? ` for *${shortName({ label: slotLabel })}*` : ""} cannot be used: ${String(reason || "it does not show what is needed").replace(/[.\s]+$/, "")}. Please send it again.`;
 
