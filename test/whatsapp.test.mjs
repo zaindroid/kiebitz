@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHmac, createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import { readFileSync } from "node:fs";
-import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply } from "../core/whatsapp.mjs";
+import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply, messageReply } from "../core/whatsapp.mjs";
 import { fakePhoto } from "./fake.mjs";
 import { startApp, until } from "./helpers.mjs";
 
@@ -83,14 +83,14 @@ test("server: a signed inbound message from a linked number fills the item and g
     const data = await until(async () => { const d = (await t.call(`/api/visits/${id}`)).data; return d.result.tasks.tile.state === "filled" && d; });
     assert.deepEqual([data.result.tasks.tile.valueLabel, data.result.tasks.tile.evidence[0].speaker, data.result.tasks.tile.evidence[0].message], ["Pantile", "Peter", true]);
     await until(() => replies.length === 1);
-    assert.deepEqual(replies[0], ["491701234567", "Photos still needed: Roof surfaces."]);
+    assert.deepEqual(replies[0], ["491701234567", "Noted: *Tile type* is Pantile.\n\n*Photos still needed (1)*\n- Roof surfaces"]);
 
     // an image, proved by the shared secret in the address instead of a signature
     const image = JSON.stringify({ channel: "whatsapp", message_type: "image", from: "491701234567", image: { url: "https://api.nexmo.com/v1/files/abc" }, message_uuid: "m-2" });
     const viaKey = await t.call("/webhooks/inbound?key=url-secret", { method: "POST", body: image, headers: { "content-type": "application/json" } });
     assert.deepEqual([viaKey.status, viaKey.data.photos], [200, 1]);
     await until(() => replies.length === 2);
-    assert.equal(replies[1][1], "Thank you. Nothing is missing for this visit now.");
+    assert.equal(replies[1][1], "Photo saved for *Roof surfaces*. Thank you.\n\nNothing is missing for this visit now.");
 
     // a number that is not linked to a visit is ignored, and nothing is sent to it
     const stranger = JSON.stringify({ channel: "whatsapp", message_type: "text", from: "4915100000000", text: "The roof is flat tile.", message_uuid: "m-3" });
@@ -127,5 +127,15 @@ test("signatures, shared secret and the reply text", () => {
   assert.equal(sameSecret("abd", "abc"), false);
   assert.equal(sameSecret("", ""), false);
   const blockers = [{ label: "Tile type", state: "missing" }, { label: "Ownership", state: "unclear" }, { label: "A?", state: "missing" }, { label: "B", state: "missing" }, { label: "Roof: Roof surfaces", kind: "photo" }];
-  assert.equal(missingReply({ verdict: { ready: false, blockers } }), "Still to answer: Tile type; Ownership; A and 1 more.\nPhotos still needed: Roof surfaces.");
+  assert.equal(missingReply({ verdict: { ready: false, blockers } }, 3), "*Photos still needed (1)*\n- Roof surfaces\n\n*Still to answer (4)*\n- Tile type\n- Ownership\n- A\n- and 1 more");
+  // the reply to one message: what it did first, and the list only when it changed or is asked for
+  const roof = { id: "roof", label: "Roof: Roof surfaces", photos: [{ file: "a.jpg", usable: true }, { file: "dark.jpg", usable: false, reason: "Too dark." }] };
+  const after = { verdict: { ready: false, blockers }, slots: { roof }, tasks: { tile: { id: "tile", label: "Tile type", state: "filled", valueLabel: "Pantile" } }, loosePhotos: [{ file: "cat.jpg", usable: true }] };
+  assert.equal(messageReply({ before: { tasks: {} }, after, text: "Pantile.", repeat: true }), "Noted: *Tile type* is Pantile.\n\nStill open: 1 photo and 4 answers. Send *list* to see them.");
+  assert.equal(messageReply({ before: after, after, text: "Hello", repeat: true }).split("\n")[0], "Message received. It did not answer any of the open questions.");
+  assert.equal(messageReply({ before: after, after, text: "List", repeat: true }), missingReply(after));
+  assert.equal(messageReply({ before: after, after, file: "a.jpg", repeat: true }).split("\n")[0], "Photo saved for *Roof surfaces*. Thank you.");
+  assert.equal(messageReply({ before: after, after, file: "dark.jpg", repeat: true }).split("\n")[0], "That photo could not be used: Too dark. Please send it again.");
+  assert.equal(messageReply({ before: after, after, file: "cat.jpg", repeat: true }).split("\n")[0], "Photo received. It does not show anything that is still needed.");
+  assert.equal(messageReply({ before: after, after: { ...after, verdict: { ready: true, blockers: [] } }, file: "a.jpg" }), "Photo saved for *Roof surfaces*. Thank you.\n\nNothing is missing for this visit now.");
 });

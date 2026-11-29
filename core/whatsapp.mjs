@@ -137,12 +137,38 @@ export function sameSecret(given, secret) {
   return timingSafeEqual(a, b);
 }
 
-/** What is still missing, in one or two short lines, for a reply on WhatsApp. */
-export function missingReply(result) {
+const shortName = (x) => String(x.label || "").split(": ").pop().replace(/[?.]+$/, "");
+
+/** What is still missing, as two short lists in WhatsApp's own formatting (*bold*, one item per line). */
+export function missingReply(result, max = 4) {
   const v = result.verdict;
   if (v.ready) return "Thank you. Nothing is missing for this visit now.";
-  const name = (b) => b.label.split(": ").pop().replace(/[?.]+$/, "");
   const said = v.blockers.filter((b) => b.kind !== "photo"), shots = v.blockers.filter((b) => b.kind === "photo");
-  const list = (items) => items.slice(0, 3).map(name).join("; ") + (items.length > 3 ? ` and ${items.length - 3} more` : "");
-  return [said.length ? `Still to answer: ${list(said)}.` : "", shots.length ? `Photos still needed: ${list(shots)}.` : ""].filter(Boolean).join("\n").slice(0, 600);
+  const block = (title, items) => (items.length ? [`*${title} (${items.length})*`, ...items.slice(0, max).map((b) => `- ${shortName(b)}`), ...(items.length > max ? [`- and ${items.length - max} more`] : [])].join("\n") : "");
+  return [block("Photos still needed", shots), block("Still to answer", said)].filter(Boolean).join("\n\n").slice(0, 900);
+}
+
+/**
+ * The reply to one message: first what that message did (the photo was saved or could not be used, an
+ * answer was noted), then what is still missing. The full list is sent when it has changed or when the
+ * person asks for it with "list"; otherwise one line with the counts, so the same text is not sent twice.
+ */
+export function messageReply({ before = null, after, file = null, text = "", repeat = false }) {
+  const v = after.verdict, head = [], asked = /^\s*(list|status|what is missing|\?)\s*$/i.test(text);
+  if (file) {
+    const slot = Object.values(after.slots || {}).find((s) => s.photos.some((p) => p.file === file));
+    const photo = slot ? slot.photos.find((p) => p.file === file) : (after.loosePhotos || []).find((p) => p.file === file);
+    if (slot && photo.usable) head.push(`Photo saved for *${shortName(slot)}*. Thank you.`);
+    else if (photo && !photo.usable) head.push(`That photo could not be used: ${String(photo.reason || "it is not clear enough").replace(/[.\s]+$/, "")}. Please send it again.`);
+    else head.push("Photo received. It does not show anything that is still needed.");
+  }
+  const noted = Object.values(after.tasks || {}).filter((t) => !t.hidden && t.state === "filled" && before && before.tasks?.[t.id]?.state !== "filled");
+  if (noted.length) head.push(`Noted: ${noted.slice(0, 3).map((t) => `*${shortName(t)}* is ${t.valueLabel ?? t.value}`).join("; ")}${noted.length > 3 ? `, and ${noted.length - 3} more` : ""}.`);
+  else if (text && !asked && !file) head.push("Message received. It did not answer any of the open questions.");
+  const shots = v.blockers.filter((b) => b.kind === "photo").length, said = v.blockers.length - shots;
+  const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const tail = v.ready ? "Nothing is missing for this visit now."
+    : repeat && !asked ? `Still open: ${count(shots, "photo", "photos")} and ${count(said, "answer", "answers")}. Send *list* to see them.`
+      : missingReply(after);
+  return [head.join("\n"), tail].filter(Boolean).join("\n\n").slice(0, 1200);
 }

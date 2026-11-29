@@ -10,7 +10,7 @@ import { runLive } from "./core/live.mjs";
 import { createStore, transcriptOf, parseLines } from "./core/store.mjs";
 import { createListener } from "./core/listen.mjs";
 import { createSpeaker } from "./core/speak.mjs";
-import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply } from "./core/whatsapp.mjs";
+import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply, messageReply } from "./core/whatsapp.mjs";
 import { sniff } from "./core/uploads.mjs";
 import { createLinks, createVerifier } from "./core/homeowner.mjs";
 import { createHash } from "node:crypto";
@@ -185,6 +185,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
   }
   /** A webhook is taken only when Vonage signed it, or when it carries the shared secret in its address. */
   const fromVonage = (req, url, body) => signedByVonage(req.headers.authorization, body, signatureSecret) || sameSecret(url.searchParams.get("key"), webhookSecret);
+  const listed = new Map(); // visit id -> the open items the last reply listed
   async function inbound(req, url) {
     const body = await readBody(req, 256 * 1024);
     if (!fromVonage(req, url, body)) throw fail(401, "This request is not signed.");
@@ -198,10 +199,19 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     const mediaUrl = msg.message_type === "image" ? msg.image?.url : msg.message_type === "audio" ? msg.audio?.url : null;
     const media = mediaUrl && whatsapp ? await whatsapp.fetchMedia(mediaUrl, msg.message_type === "image" ? LIMITS.photo : LIMITS.audio) : null;
     const text = msg.message_type === "text" ? String(msg.text ?? "") : String(msg.image?.caption ?? "");
+    const before = (engine.peek(visit.id) || await engine.get(visit.id).catch(() => null))?.result || null, had = new Set(visit.sources.map((x) => x.id));
     const added = await takeMessage(visit.id, { sender, at, text: text.trim(), media, uuid });
     if (!added.messages && !added.photos && !added.voice) return { ignored: true };
     // answer with what is still missing, once the visit has been worked out again
-    engine.touch(visit.id).then(() => { const data = engine.peek(visit.id); if (data && whatsapp) return whatsapp.send(msg.from, missingReply(data.result)); }).catch((error) => console.error(error.message || error));
+    // answer with what this message did, and with the list of what is missing only when that list has changed
+    const file = added.photos ? store.get(visit.id).sources.find((x) => !had.has(x.id) && x.file)?.file || null : null;
+    engine.touch(visit.id).then(() => {
+      const data = engine.peek(visit.id);
+      if (!data || !whatsapp) return null;
+      const open = data.result.verdict.blockers.map((b) => b.id).join(","), repeat = listed.get(visit.id) === open;
+      listed.set(visit.id, open);
+      return whatsapp.send(msg.from, messageReply({ before, after: data.result, file, text: text.trim(), repeat }));
+    }).catch((error) => console.error(error.message || error));
     return { ok: true, visit: visit.id, ...added };
   }
 
