@@ -192,3 +192,35 @@ label.btn.act:focus-within{outline:2px solid var(--primary);outline-offset:2px}
 .card .digits input.has{border-color:var(--ink)}
 .wide{width:100%}
 .rows .pill{flex:none}
+
+/* one thing at a time: the next card, the button to talk, and everything else folded away */
+.progress.slim{height:4px;margin:0;border-radius:0;background:var(--soft)}
+.simple{flex:1;display:flex;flex-direction:column;gap:16px;padding:20px 16px 8px}
+.next{display:flex;flex-direction:column;gap:12px}
+.next-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.next .card,.next .clash-card,.next .tile{margin:0;padding:16px;border-radius:20px}
+.next .card h3,.next .clash-card h2{font:600 20px/26px var(--sans);letter-spacing:-.2px}
+.next .card .why{font-size:14px;line-height:20px;margin-bottom:14px}
+.next .card-head .pill,.next .clash-card header .pill{display:none}
+.next .chip{min-height:52px;font:600 14px/18px var(--sans);flex:1 1 40%}
+.next .tile{padding:0}
+.next .tile .pic{height:200px}
+.next .tile .name{padding:14px 16px;font:600 18px/24px var(--sans)}
+.next .tile .said{padding:0 16px 14px;font-size:14px;line-height:20px}
+.next .btn.act{min-height:52px;font-size:15px}
+.next .btn.ghost.act{border-color:transparent;background:transparent;color:var(--muted);min-height:40px}
+.next>h2{font:600 20px/26px var(--sans);text-align:center}
+.next-done{width:56px;height:56px;border-radius:50%;background:var(--ok-bg);color:var(--ok);display:flex;align-items:center;justify-content:center;margin:24px auto 0}
+.next .note{text-align:center}
+.simple .mic-card{flex-direction:row;align-items:center;justify-content:flex-start;gap:14px;padding:14px 16px;border-radius:20px}
+.simple .orb{width:64px;height:64px}
+.simple .mic-say{font:600 15px/20px var(--sans)}
+.note.center{text-align:center;min-height:1.2em}
+.everything{border-top:1px solid var(--line);margin-top:8px}
+.everything>summary{cursor:pointer;min-height:48px;display:flex;align-items:center;justify-content:center;color:var(--muted);font:600 13px/18px var(--sans)}
+.pick-visit{display:flex;gap:8px;padding:4px 16px 0}
+.pick-visit select{flex:1;font:600 13px/18px var(--sans);min-height:40px;padding:6px 10px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink)}
+.tile .take{display:none}
+.next .tile .take{display:flex;margin:0 16px 16px}
+.next .tile .name .icon{display:none}
+.appbar-text p:empty{display:none}

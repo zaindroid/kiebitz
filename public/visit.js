@@ -1,8 +1,9 @@
-// The installer's view, for a phone: the verdict on top, then only what is still open, each with one action.
+// The installer's view, for a phone: one thing at a time. A button to talk, and one card with the next
+// thing that is open and its one action. Everything else is folded away under "Show everything".
 // It keeps working with the network off: what is open is worked out on the phone, and photos and lines
 // wait in a queue until they can be sent.
 import { $, el, plural, clean } from "./dom.js";
-import { icon, brand, ring } from "./icons.js";
+import { icon, brand } from "./icons.js";
 import { openThings, answerLine, verdictSpeech, withLocal } from "./open.js";
 import { record, play, stopPlaying } from "./audio.js";
 import { net, call, abilities } from "./providers.js";
@@ -11,7 +12,7 @@ import { visibility } from "/lib/checklist.mjs";
 import { mountWhere } from "./where.js";
 
 let data = null, events = null, waiting = [], flushing = false, where = null, position = null;
-const progress = ring(64);
+const skipped = new Set(); // what the installer put aside for now on this screen
 const local = new Map(); // thing id -> what happened to it on this screen: {note, preview, busy, done}
 const visitId = () => $("visit").value;
 const fileUrl = (file) => `/api/visits/${encodeURIComponent(data.id)}/files/${encodeURIComponent(file)}`;
@@ -112,7 +113,7 @@ async function addSpoken(text, speaker = "Installer") {
 function drawMic() {
   const box = $("mic"), able = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
   let recording = null;
-  const word = el("b", { text: "READY" }), label = el("div", { class: "mic-say", text: able ? "Hold to talk" : "This phone has no microphone here. Type it instead." });
+  const word = el("b", { text: "READY" }), label = el("div", { class: "mic-say", text: able ? "Hold and talk. The checklist fills itself." : "This phone has no microphone here. Type it instead." });
   const button = el("button", { class: "orb", type: "button", "aria-label": "Hold to talk", disabled: !able }, icon("mic", 24));
   const show = (on, text) => { button.dataset.on = box.dataset.on = on ? "1" : ""; word.textContent = on ? "LIVE" : "READY"; label.textContent = text; };
   const start = async (event) => {
@@ -130,7 +131,7 @@ function drawMic() {
   const stop = async () => {
     if (!recording) return;
     const active = recording; recording = null;
-    show(false, "Hold to talk");
+    show(false, "Hold and talk. The checklist fills itself.");
     try {
       toolNote("Writing down what you said…");
       const heard = await (await active).stop();
@@ -144,9 +145,8 @@ function drawMic() {
   button.addEventListener("keydown", (event) => { if ((event.key === " " || event.key === "Enter") && !event.repeat) start(event); });
   button.addEventListener("keyup", (event) => { if (event.key === " " || event.key === "Enter") stop(); });
   button.addEventListener("contextmenu", (event) => event.preventDefault());
-  box.replaceChildren(
-    el("div", { class: "live" }, el("span", null, el("i", { class: "dot" }), word), icon("wave", 18)),
-    el("div", { class: "mic-row" }, button, label, el("div", { class: "bars", "aria-hidden": "true" }, el("i"), el("i"), el("i"), el("i"), el("i"))));
+  word.hidden = true;
+  box.replaceChildren(button, label, word);
 }
 async function sayWhatIsMissing() {
   if (!data) return;
@@ -222,6 +222,7 @@ function photoTile(thing, state) {
     el("div", { class: "pic" }, shown ? el("img", { src: shown, alt: thing.label }) : icon("camera", 28), el("span", { class: "pill" }, el("i", { class: `dot ${dot}` }), word)),
     el("div", { class: "name" }, el("span", { text: thing.label }), icon(shown ? "camera" : "plus", 18)),
     el("div", { class: "said", text: state.note || (bad ? thing.slot?.reason : "") || "" }),
+    state.done ? null : el("span", { class: "btn act take" }, icon("camera"), shown ? "Take it again" : "Take photo"),
     state.done ? null : input);
 }
 function choiceCard(thing, state) {
@@ -299,13 +300,30 @@ function captured(result) {
 // The line under the title: the room and the heading when the phone knows them, else how much is open.
 function drawPlace() {
   const here = position && !position.cleared ? [position.roomName || "Outside the rooms", position.heading_deg != null ? `${Math.round(position.heading_deg)}°` : null].filter(Boolean).join(" · ") : "";
-  $("place").textContent = here || (data ? plural(shownResult().verdict.blockers.length, "thing open", "things open") : "");
+  $("place").textContent = here;
 }
 function drawStrip(result) {
   const shots = Object.values(result.slots || {}).filter((s) => !s.hidden && s.state === "filled").map((slot) => ({ slot, photo: slot.photos.filter((p) => p.usable).at(-1) })).filter((x) => x.photo).slice(-6);
   $("strip").replaceChildren(...shots.map(({ slot, photo }) => el("a", { href: fileUrl(photo.file), target: "_blank", rel: "noopener", title: clean(slot.label) },
     el("img", { src: fileUrl(photo.file), alt: clean(slot.label), loading: "lazy" }), el("span", { class: "tick" }, icon("check", 12)),
     el("span", { class: "tag", text: String((photo.read && Object.values(photo.read.values || {}).find(Boolean)) || short(slot.label)) }))));
+}
+
+// The one card on the screen: a conflict first, then the next required answer, photo or signature.
+function drawNext(conflicts, things) {
+  const steps = [...conflicts.map((c) => ({ id: `clash:${c.id}:${c.kind || "said"}`, clash: c })), ...things.map((t) => ({ id: t.id, thing: t }))];
+  const left = steps.filter((step) => !skipped.has(step.id)), step = left[0], box = $("next");
+  if (!step) {
+    box.replaceChildren(el("div", { class: "next-done" }, icon("check", 28)),
+      el("h2", { text: steps.length ? `You skipped ${plural(steps.length, "thing", "things")}.` : "Everything is in." }),
+      steps.length ? el("button", { class: "btn act wide", type: "button", onclick: () => { skipped.clear(); draw(); }, text: "Go through them again" }) : el("p", { class: "note", text: "Nothing would bring you back." }));
+    return;
+  }
+  const kind = step.clash ? "Two values do not match" : step.thing.kind === "photo" ? "Take this photo" : step.thing.kind === "sign" ? "Sign here" : "Ask this";
+  box.replaceChildren(
+    el("div", { class: "next-head" }, el("span", { class: "label", text: kind }), el("span", { class: "mono", text: `${left.length} left` })),
+    step.clash ? clashCard(step.clash) : card(step.thing),
+    el("button", { class: "btn ghost act wide", type: "button", onclick: () => { skipped.add(step.id); draw(); }, text: "Skip for now" }));
 }
 
 function draw() {
@@ -324,8 +342,10 @@ function draw() {
     data.stale ? el("div", { class: "sub", text: "As of the last time this phone was online." }) : "");
   box.dataset.state = v.ready ? "ready" : "blocked";
   $("clashes").replaceChildren(...(v.conflicts || []).map(clashCard));
-  progress.set(done.length, done.length + things.length);
-  $("count").textContent = `${done.length}/${done.length + things.length}`;
+  $("bar").style.width = `${Math.round(100 * done.length / Math.max(1, done.length + things.length))}%`;
+  $("title").textContent = $("visit").selectedOptions[0]?.textContent || "Visit";
+  $("more-word").textContent = "Show everything";
+  drawNext(v.conflicts || [], [...asks, ...shots, ...signs.filter((t) => t.signature?.state === "ready")]);
   drawStrip(result);
   drawPlace();
 
@@ -383,7 +403,8 @@ function listen(id) {
 }
 
 async function open(id) {
-  data = null; position = null; local.clear();
+  data = null; position = null; local.clear(); skipped.clear();
+  $("next").replaceChildren(el("h2", { text: "Reading the visit…" }));
   $("clashes").replaceChildren(); $("strip").replaceChildren();
   $("verdict").replaceChildren(el("h2", { text: "Reading the visit…" })); $("verdict").dataset.state = "";
   $("open").replaceChildren();
@@ -414,7 +435,6 @@ async function open(id) {
   });
   $("offline").addEventListener("click", () => net.force(!net.forced));
   $("mark").append(brand(32));
-  $("ring").prepend(progress.node);
   $("say-send").append(icon("up", 18));
   $("say").addEventListener("submit", async (event) => {
     event.preventDefault();
