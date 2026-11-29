@@ -305,3 +305,11 @@ label.btn.act:focus-within{outline:2px solid var(--primary);outline-offset:2px}
 .link.quiet{color:var(--muted);font:600 12px/16px var(--sans);text-decoration:underline;background:none;border:0;cursor:pointer;min-height:40px}
 .came .note:empty{display:none}
 .card .card-head+.btn.act,.card .card-head+.why:empty+.btn.act{margin-top:12px}
+/* the start page list of visits */
+#visits a{padding:14px 12px;align-items:center}
+#visits .grow{display:flex;flex-direction:column;gap:4px;flex:1}
+#visits b{font:600 15px/20px var(--sans);color:var(--ink)}
+.visit-state{display:inline-flex;align-items:center;gap:6px;font:500 12px/16px var(--sans);color:var(--muted)}
+.visit-state:empty{display:none}
+#visits .icon{color:var(--muted)}
+.start .links{grid-template-columns:1fr}

@@ -18,18 +18,15 @@
 <main>
   <section class="stack">
     <div>
-      <h1>New site visit.</h1>
-      <p class="lead">Pick the kind of job, then talk. The checklist fills itself.</p>
+      <h1>Your visits</h1>
+      <p class="lead">Open the visit you are at. What the customer already sent is in it.</p>
     </div>
-    <div class="jobs" id="jobs" role="group" aria-label="Kind of job"></div>
-    <div class="flow"><span class="mono" id="flow"></span><i class="dot pick"></i></div>
-    <button class="btn round go" id="go" type="button"></button>
-    <button class="btn ghost round try" id="demo" type="button"></button>
+    <div class="rows" id="visits"></div>
     <div class="note" id="note" aria-live="polite"></div>
   </section>
-  <section class="stack" id="recent-box" hidden>
-    <span class="label">Recent</span>
-    <div class="rows" id="recent"></div>
+  <section class="stack">
+    <button class="btn ghost round try" id="new" type="button"></button>
+    <button class="btn ghost round try" id="demo" type="button" hidden></button>
   </section>
 </main>
 <footer class="links" id="links"></footer>
