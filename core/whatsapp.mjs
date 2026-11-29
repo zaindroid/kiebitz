@@ -139,23 +139,34 @@ export function sameSecret(given, secret) {
 
 const shortName = (x) => String(x.label || "").split(": ").pop().replace(/[?.]+$/, "");
 
-/** What is still missing, as two short lists in WhatsApp's own formatting (*bold*, one item per line). */
+// What a customer can most easily send from home comes first: these photos, then these questions.
+const EASY_PHOTOS = [/meter cabinet/i, /current heating system/i, /nameplate/i, /roof tile/i, /roof surfaces to cover/i];
+const EASY_ASKS = [/system size/i, /when should/i, /competing offer/i];
+const rank = (order) => (b) => { const at = order.findIndex((re) => re.test(b.label)); return at < 0 ? order.length : at; };
+/** The few things to ask for next: at most `max`, photos and questions mixed, the easy ones first. */
+export function nextThings(result, max = 4) {
+  const blockers = result.verdict.blockers || [];
+  const shots = blockers.filter((b) => b.kind === "photo").sort((a, b) => rank(EASY_PHOTOS)(a) - rank(EASY_PHOTOS)(b));
+  const asks = blockers.filter((b) => b.kind !== "photo").sort((a, b) => rank(EASY_ASKS)(a) - rank(EASY_ASKS)(b));
+  const half = Math.ceil(max / 2), picked = [...shots.slice(0, half), ...asks.slice(0, max - Math.min(half, shots.length))];
+  return [...picked, ...shots.slice(half)].slice(0, max).sort((a, b) => (b.kind === "photo") - (a.kind === "photo"));
+}
+const boxLine = (b) => (b.kind === "photo" ? `☐ Photo: ${shortName(b)}` : `☐ ${shortName(b)}?`);
+
+/** What to send next, as a short checklist: a few open boxes, never the whole list. */
 export function missingReply(result, max = 4) {
-  const v = result.verdict;
-  if (v.ready) return "Thank you. Nothing is missing for this visit now.";
-  const said = v.blockers.filter((b) => b.kind !== "photo"), shots = v.blockers.filter((b) => b.kind === "photo");
-  const block = (title, items) => (items.length ? [`*${title} (${items.length})*`, ...items.slice(0, max).map((b) => `- ${shortName(b)}`), ...(items.length > max ? [`- and ${items.length - max} more`] : [])].join("\n") : "");
-  return [block("Photos still needed", shots), block("Still to answer", said)].filter(Boolean).join("\n\n").slice(0, 900);
+  if (result.verdict.ready) return "✅ That is everything. Thank you!";
+  return nextThings(result, max).map(boxLine).join("\n");
 }
 
 /**
- * The first message to a customer: who is writing, what this chat is for, and what they can already send
- * before the visit. Sent when the booking arrives, or as the answer to their first message.
+ * The first message to a customer: short, and with only a few things to send. Sent when the booking
+ * arrives, or as the answer to their first message.
  */
 export function greeting(name, result) {
-  const hello = `Hello${name ? ` ${String(name).trim().split(/\s+/)[0]}` : ""}, this is the assistant of your installer.`;
-  if (result.verdict.ready) return `${hello} Everything needed for the visit is already in. Thank you.`;
-  return [`${hello} You can send photos and answers here before the visit, so the visit itself is short. One at a time is easiest.`, missingReply(result, 5), "Send *list* at any time to see what is left."].join("\n\n").slice(0, 1400);
+  const hello = `Hi${name ? ` ${String(name).trim().split(/\s+/)[0]}` : ""}, your installer visit is booked.`;
+  if (result.verdict.ready) return `${hello} We already have everything we need. Thank you!`;
+  return [`${hello} To save time on the day, please send me:`, missingReply(result, 4), "Just reply here, one at a time."].join("\n\n");
 }
 
 /** The lines a booking brings: its answers as "Question: answer", and its free notes sentence by sentence. */
@@ -181,26 +192,21 @@ export function messageFacts({ before = null, after, file = null }) {
 }
 
 /**
- * The reply to one message: first what that message did (the photo was saved or could not be used, an
- * answer was noted), then what is still missing. The full list is sent when it has changed or when the
- * person asks for it with "list"; otherwise one line with the counts, so the same text is not sent twice.
+ * The reply to one message: a tick or a warning for what that message did, then the next few things to
+ * send. When nothing has changed the list is left out, so the same text is not sent twice; "list" asks for it.
  */
 export function messageReply({ before = null, after, file = null, text = "", repeat = false, hello = "" }) {
   const v = after.verdict, head = [], asked = /^\s*(list|status|what is missing|\?)\s*$/i.test(text);
   if (file) {
     const slot = Object.values(after.slots || {}).find((s) => s.photos.some((p) => p.file === file));
     const photo = slot ? slot.photos.find((p) => p.file === file) : (after.loosePhotos || []).find((p) => p.file === file);
-    if (slot && photo.usable) head.push(`Photo saved for *${shortName(slot)}*. Thank you.`);
-    else if (photo && !photo.usable) head.push(`That photo could not be used: ${String(photo.reason || "it is not clear enough").replace(/[.\s]+$/, "")}. Please send it again.`);
-    else head.push("Photo received. It does not show anything that is still needed.");
+    if (slot && photo.usable) head.push(`✅ Photo: ${shortName(slot)}`);
+    else if (photo && !photo.usable) head.push(`⚠️ That photo cannot be used: ${String(photo.reason || "it is not clear enough").replace(/[.\s]+$/, "")}. Please send it again.`);
+    else head.push("Thanks for the photo. It is not one of the photos we need.");
   }
   const noted = Object.values(after.tasks || {}).filter((t) => !t.hidden && t.state === "filled" && before && before.tasks?.[t.id]?.state !== "filled");
-  if (noted.length) head.push(`Noted: ${noted.slice(0, 3).map((t) => `*${shortName(t)}* is ${t.valueLabel ?? t.value}`).join("; ")}${noted.length > 3 ? `, and ${noted.length - 3} more` : ""}.`);
-  else if (text && !asked && !file) head.push("Message received. It did not answer any of the open questions.");
-  const shots = v.blockers.filter((b) => b.kind === "photo").length, said = v.blockers.length - shots;
-  const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  const tail = v.ready ? "Nothing is missing for this visit now."
-    : repeat && !asked ? `Still open: ${count(shots, "photo", "photos")} and ${count(said, "answer", "answers")}. Send *list* to see them.`
-      : missingReply(after);
-  return [hello, head.join("\n"), tail].filter(Boolean).join("\n\n").slice(0, 1400);
+  for (const t of noted.slice(0, 3)) head.push(`✅ ${shortName(t)}: ${t.valueLabel ?? t.value}`);
+  if (!noted.length && text && !asked && !file) head.push("Thanks. That did not answer one of the open points.");
+  const tail = v.ready ? "✅ That is everything. Thank you!" : repeat && !asked ? "" : `${head.length ? "Next:" : "Still open:"}\n${missingReply(after, 3)}`;
+  return [hello, head.join("\n"), tail].filter(Boolean).join("\n\n").slice(0, 1200);
 }

@@ -220,7 +220,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const open = data.result.verdict.blockers.map((b) => b.id).join(","), repeat = !first && listed.get(visit.id) === open;
       listed.set(visit.id, open);
       notify(visit.id, { source: "whatsapp", sender, kind: file ? "photo" : added.voice ? "voice" : "text", text: text.trim().slice(0, 200), file, ...messageFacts({ before, after: data.result, file }) });
-      return whatsapp ? whatsapp.send(msg.from, messageReply({ before, after: data.result, file, text: text.trim(), repeat, hello: first ? `Hello ${sender.split(/\s+/)[0]}, this is the assistant of your installer. Send photos and answers here before the visit.` : "" })) : null;
+      return whatsapp ? whatsapp.send(msg.from, messageReply({ before, after: data.result, file, text: text.trim(), repeat, hello: first ? `Hi ${sender.split(/\s+/)[0]}, this is the assistant of your installer.` : "" })) : null;
     }).catch((error) => console.error(error.message || error));
     return { ok: true, visit: visit.id, ...added };
   }

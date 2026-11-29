@@ -83,14 +83,14 @@ test("server: a signed inbound message from a linked number fills the item and g
     const data = await until(async () => { const d = (await t.call(`/api/visits/${id}`)).data; return d.result.tasks.tile.state === "filled" && d; });
     assert.deepEqual([data.result.tasks.tile.valueLabel, data.result.tasks.tile.evidence[0].speaker, data.result.tasks.tile.evidence[0].message], ["Pantile", "Peter", true]);
     await until(() => replies.length === 1);
-    assert.deepEqual(replies[0], ["491701234567", "Hello Peter, this is the assistant of your installer. Send photos and answers here before the visit.\n\nNoted: *Tile type* is Pantile.\n\n*Photos still needed (1)*\n- Roof surfaces"]);
+    assert.deepEqual(replies[0], ["491701234567", "Hi Peter, this is the assistant of your installer.\n\n✅ Tile type: Pantile\n\nNext:\n☐ Photo: Roof surfaces"]);
 
     // an image, proved by the shared secret in the address instead of a signature
     const image = JSON.stringify({ channel: "whatsapp", message_type: "image", from: "491701234567", image: { url: "https://api.nexmo.com/v1/files/abc" }, message_uuid: "m-2" });
     const viaKey = await t.call("/webhooks/inbound?key=url-secret", { method: "POST", body: image, headers: { "content-type": "application/json" } });
     assert.deepEqual([viaKey.status, viaKey.data.photos], [200, 1]);
     await until(() => replies.length === 2);
-    assert.equal(replies[1][1], "Photo saved for *Roof surfaces*. Thank you.\n\nNothing is missing for this visit now.");
+    assert.equal(replies[1][1], "✅ Photo: Roof surfaces\n\n✅ That is everything. Thank you!");
 
     // a number that is not linked to a visit is ignored, and nothing is sent to it
     const stranger = JSON.stringify({ channel: "whatsapp", message_type: "text", from: "4915100000000", text: "The roof is flat tile.", message_uuid: "m-3" });
@@ -136,24 +136,24 @@ test("signatures, shared secret and the reply text", () => {
   assert.equal(sameSecret("abd", "abc"), false);
   assert.equal(sameSecret("", ""), false);
   const blockers = [{ label: "Tile type", state: "missing" }, { label: "Ownership", state: "unclear" }, { label: "A?", state: "missing" }, { label: "B", state: "missing" }, { label: "Roof: Roof surfaces", kind: "photo" }];
-  assert.equal(missingReply({ verdict: { ready: false, blockers } }, 3), "*Photos still needed (1)*\n- Roof surfaces\n\n*Still to answer (4)*\n- Tile type\n- Ownership\n- A\n- and 1 more");
+  assert.equal(missingReply({ verdict: { ready: false, blockers } }, 3), "☐ Photo: Roof surfaces\n☐ Tile type?\n☐ Ownership?"); // a few boxes, never the whole list
   // the reply to one message: what it did first, and the list only when it changed or is asked for
   const roof = { id: "roof", label: "Roof: Roof surfaces", photos: [{ file: "a.jpg", usable: true }, { file: "dark.jpg", usable: false, reason: "Too dark." }] };
   const after = { verdict: { ready: false, blockers }, slots: { roof }, tasks: { tile: { id: "tile", label: "Tile type", state: "filled", valueLabel: "Pantile" } }, loosePhotos: [{ file: "cat.jpg", usable: true }] };
-  assert.equal(messageReply({ before: { tasks: {} }, after, text: "Pantile.", repeat: true }), "Noted: *Tile type* is Pantile.\n\nStill open: 1 photo and 4 answers. Send *list* to see them.");
-  assert.equal(messageReply({ before: after, after, text: "Hello", repeat: true }).split("\n")[0], "Message received. It did not answer any of the open questions.");
-  assert.equal(messageReply({ before: after, after, text: "List", repeat: true }), missingReply(after));
-  assert.equal(messageReply({ before: after, after, file: "a.jpg", repeat: true }).split("\n")[0], "Photo saved for *Roof surfaces*. Thank you.");
-  assert.equal(messageReply({ before: after, after, file: "dark.jpg", repeat: true }).split("\n")[0], "That photo could not be used: Too dark. Please send it again.");
-  assert.equal(messageReply({ before: after, after, file: "cat.jpg", repeat: true }).split("\n")[0], "Photo received. It does not show anything that is still needed.");
-  assert.equal(messageReply({ before: after, after: { ...after, verdict: { ready: true, blockers: [] } }, file: "a.jpg" }), "Photo saved for *Roof surfaces*. Thank you.\n\nNothing is missing for this visit now.");
+  assert.equal(messageReply({ before: { tasks: {} }, after, text: "Pantile.", repeat: true }), "✅ Tile type: Pantile");
+  assert.equal(messageReply({ before: after, after, text: "Hello", repeat: true }).split("\n")[0], "Thanks. That did not answer one of the open points.");
+  assert.equal(messageReply({ before: after, after, text: "List", repeat: true }), "Still open:\n" + missingReply(after, 3));
+  assert.equal(messageReply({ before: after, after, file: "a.jpg", repeat: true }).split("\n")[0], "✅ Photo: Roof surfaces");
+  assert.equal(messageReply({ before: after, after, file: "dark.jpg", repeat: true }).split("\n")[0], "⚠️ That photo cannot be used: Too dark. Please send it again.");
+  assert.equal(messageReply({ before: after, after, file: "cat.jpg", repeat: true }).split("\n")[0], "Thanks for the photo. It is not one of the photos we need.");
+  assert.equal(messageReply({ before: after, after: { ...after, verdict: { ready: true, blockers: [] } }, file: "a.jpg" }), "✅ Photo: Roof surfaces\n\n✅ That is everything. Thank you!");
 });
 
 test("a booking opens the visit with what the customer answered there, and greets them on WhatsApp with what is left", async () => {
   assert.deepEqual(bookingLines({ name: "Peter Example", answers: { "Tile type?": "Pantile", Empty: " " }, notes: "We own the house.\nIt is detached." }),
     [{ speaker: "Peter Example", text: "Tile type: Pantile." }, { speaker: "Peter Example", text: "We own the house." }, { speaker: "Peter Example", text: "It is detached." }]);
   assert.equal(greeting("Peter Example", { verdict: { ready: false, blockers: [{ label: "Roof: Roof surfaces", kind: "photo" }] } }),
-    "Hello Peter, this is the assistant of your installer. You can send photos and answers here before the visit, so the visit itself is short. One at a time is easiest.\n\n*Photos still needed (1)*\n- Roof surfaces\n\nSend *list* at any time to see what is left.");
+    "Hi Peter, your installer visit is booked. To save time on the day, please send me:\n\n☐ Photo: Roof surfaces\n\nJust reply here, one at a time.");
   const replies = [];
   const whatsapp = { send: async (to, text) => { replies.push([to, text]); return { sent: true }; }, fetchMedia: async () => null };
   const t = await startApp({ whatsapp, webhookSecret: "url-secret" });
@@ -161,14 +161,14 @@ test("a booking opens the visit with what the customer answered there, and greet
     const made = await t.call("/api/bookings", { method: "POST", json: { name: "Peter Example", phone: "+49 170 7654321", job: "Solar PV", answers: { "Tile type": "The roof is pantile" } } });
     assert.deepEqual([made.status, made.data.name, made.data.lines, made.data.greeted], [201, "Solar PV, Peter Example", 1, true]);
     assert.equal(replies[0][0], "+491707654321");
-    assert.match(replies[0][1], /^Hello Peter, this is the assistant of your installer\. You can send photos/);
+    assert.match(replies[0][1], /^Hi Peter, your installer visit is booked\./);
     const data = (await t.call(`/api/visits/${made.data.id}`)).data;
     assert.deepEqual([data.result.tasks.tile.valueLabel, data.result.tasks.tile.evidence[0].origin], ["Pantile", "booking"]);
     // their first message is not greeted a second time
     const text = JSON.stringify({ channel: "whatsapp", message_type: "text", from: "491707654321", text: "Hello", message_uuid: "b-1", profile: { name: "Peter" } });
     await t.call("/webhooks/inbound?key=url-secret", { method: "POST", body: text, headers: { "content-type": "application/json" } });
     await until(() => replies.length === 2);
-    assert.equal(/^Hello Peter/.test(replies[1][1]), false);
+    assert.equal(/^Hi Peter/.test(replies[1][1]), false);
     // a booking without a phone number is taken too, and nobody is written to
     const quiet = await t.call("/api/bookings", { method: "POST", json: { name: "No Phone", notes: "The roof is pantile." } });
     assert.deepEqual([quiet.status, quiet.data.greeted, replies.length], [201, false, 2]);
