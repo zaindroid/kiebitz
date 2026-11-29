@@ -265,3 +265,15 @@ label.btn.act:focus-within{outline:2px solid var(--primary);outline-offset:2px}
 .guide .way{font:600 15px/22px var(--sans);color:var(--on-primary-soft)}
 .screen .twin-frame{height:300px}
 @media (prefers-reduced-motion:reduce){#s-talk .orb[data-on="1"],.rows .flash{animation:none}}
+
+/* something came in over WhatsApp */
+.toast{position:sticky;top:60px;z-index:25;display:flex;align-items:center;gap:10px;margin:8px 16px 0;padding:12px;border-radius:16px;background:var(--dark);color:#fff;font:600 13px/18px var(--sans);box-shadow:0 6px 20px rgba(30,34,41,.25)}
+.toast[data-state="warn"]{background:var(--warn-ink)}
+.toast .grow{flex:1}
+.toast .link{color:#fff;flex:none}
+.inbox{display:flex;flex-direction:column;gap:8px}
+.inbox .card{margin:0}
+.card.wa{align-items:flex-start}
+.card.wa .mid{gap:6px}
+.card.wa .chips{width:100%}
+.card.wa .chip{flex:1 1 100%;text-align:left}

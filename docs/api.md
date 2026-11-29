@@ -101,7 +101,7 @@ Request: `{name?, phone?}`. The phone number links WhatsApp messages and the hom
 Response `201`:
 ```json
 {
- "id": "065d7f2a0fd4",
+ "id": "e75e4af08599",
  "name": "Example visit"
 }
 ```
@@ -112,7 +112,7 @@ The visit as it stands: the template, the conversation, and the result. The firs
 Response `200`:
 ```json
 {
- "id": "065d7f2a0fd4",
+ "id": "e75e4af08599",
  "name": "Example visit",
  "version": 5,
  "seconds": 0,
@@ -278,7 +278,7 @@ A fact, here in conflict with the photo:
  ],
  "shown": {
   "value": "48312.7",
-  "file": "09f452d76f05681a1e5e.jpg",
+  "file": "1b318d04305c79441041.jpg",
   "sourceId": "s5"
  }
 }
@@ -297,7 +297,7 @@ A photo slot:
  "photos": [
   {
    "sourceId": "s5",
-   "file": "09f452d76f05681a1e5e.jpg",
+   "file": "1b318d04305c79441041.jpg",
    "usable": true,
    "reason": null,
    "risks": [],
@@ -360,11 +360,11 @@ The verdict:
    "label": "Meter reading (1.8.0)",
    "said": "48213",
    "shown": "48312.7",
-   "file": "09f452d76f05681a1e5e.jpg",
+   "file": "1b318d04305c79441041.jpg",
    "photos": [
     {
      "shown": "48312.7",
-     "file": "09f452d76f05681a1e5e.jpg"
+     "file": "1b318d04305c79441041.jpg"
     }
    ],
    "line": {
@@ -450,7 +450,7 @@ Response `201`:
 ```json
 {
  "id": "s5",
- "file": "09f452d76f05681a1e5e.jpg"
+ "file": "1b318d04305c79441041.jpg"
 }
 ```
 
@@ -488,6 +488,21 @@ Response `201`:
 }
 ```
 
+### `POST /api/visits/<id>/files/<file>/unfit`
+The installer says a photo is not right. It no longer fills its slot, and if it came in over WhatsApp the sender is asked to send it again.
+
+Request: `{reason}`, a short sentence; optional.
+
+Response `200`:
+```json
+{
+ "ok": true,
+ "told": false
+}
+```
+
+`told` says whether a WhatsApp message went out. The photo then has `usable: false`, `marked: true` and the reason.
+
 ### `POST /api/visits/<id>/phone`
 The customer's phone number for this visit.
 
@@ -503,7 +518,7 @@ Response `200`:
 ## The event stream
 
 ### `GET /api/visits/<id>/events`
-Server-sent events (`EventSource`). One `hello` on connect, a `result` whenever the result changed (then fetch the visit again), a `position` whenever the installer's position changed, and a comment line every 25 seconds to keep the connection open.
+Server-sent events (`EventSource`). One `hello` on connect, a `result` whenever the result changed (then fetch the visit again), a `position` whenever the installer's position changed, a `notice` when a WhatsApp message came in, and a comment line every 25 seconds to keep the connection open.
 
 Response `200`, `text/event-stream`:
 ```
@@ -514,10 +529,13 @@ event: result
 data: {"version":3,"changed":[{"id":"e38f2040-5ad2-462f-8bc6-6a44b1dc9762","label":"Is the building listed (heritage protection)?","from":"missing","to":"filled","valueLabel":"No"},{"id":"3f99f655-a4fe-4fc8-87d0-411c9d5083c7","label":"Apply for a meter?","from":"missing","to":"unclear","valueLabel":null}],"sources":4}
 
 event: position
-data: {"x":3,"y":3,"room":"room-2","roomName":"Kitchen","near":[],"alert":[],"heading_deg":90,"accuracy":null,"reason":null,"source":"tap","at":"2026-11-28T22:54:56.167Z"}
+data: {"x":3,"y":3,"room":"room-2","roomName":"Kitchen","near":[],"alert":[],"heading_deg":90,"accuracy":null,"reason":null,"source":"tap","at":"2026-11-29T07:11:41.137Z"}
+
+event: notice
+data: {"source":"whatsapp","sender":"Peter","kind":"text","text":"The building is not listed.","file":null,"fits":null,"usable":null,"reason":null,"noted":[]}
 ```
 
-`result`: `version` (compare with the visit's), `changed` (what changed, with `from` and `to` states and the new `valueLabel`; use it to highlight items) and `sources`. `position`: see below; `{"cleared": true}` when the dot was removed.
+`result`: `version` (compare with the visit's), `changed` (what changed, with `from` and `to` states and the new `valueLabel`; use it to highlight items) and `sources`. `position`: see below; `{"cleared": true}` when the dot was removed. `notice`: `{source: "whatsapp", sender, kind: "photo" | "text" | "voice", text, file, fits, usable, reason, noted}`; `fits` is the photo slot it filled or null, `noted` the answers it filled.
 
 ## Floor plan, scan and the 3D model
 
@@ -529,7 +547,7 @@ Request: the image as the body.
 Response `201`:
 ```json
 {
- "file": "a6535f1d0a8c466375c8.jpg",
+ "file": "b6ee5e0a1d249fad85f6.jpg",
  "corners": [
   [
    0.163,
@@ -781,7 +799,7 @@ Response `200`:
  "accuracy": null,
  "reason": null,
  "source": "tap",
- "at": "2026-11-28T22:54:56.167Z"
+ "at": "2026-11-29T07:11:41.137Z"
 }
 ```
 
@@ -802,7 +820,7 @@ Response `200`:
   "accuracy": null,
   "reason": null,
   "source": "tap",
-  "at": "2026-11-28T22:54:56.167Z"
+  "at": "2026-11-29T07:11:41.137Z"
  },
  "trail": [
   [
@@ -857,7 +875,7 @@ Response `201`:
 ```json
 {
  "url": "https://kiebitz.example/h/<token>",
- "expiresAt": "2026-11-30T22:54:57.098Z"
+ "expiresAt": "2026-12-01T07:11:42.056Z"
 }
 ```
 
@@ -870,7 +888,7 @@ Response `200`:
  "verified": false,
  "phoneEnd": "000",
  "codeSent": false,
- "expiresAt": "2026-11-30T22:54:57.095Z"
+ "expiresAt": "2026-12-01T07:11:42.053Z"
 }
 ```
 
@@ -908,7 +926,7 @@ Response `200`:
  "verified": true,
  "phoneEnd": "000",
  "codeSent": false,
- "expiresAt": "2026-11-30T22:54:57.095Z",
+ "expiresAt": "2026-12-01T07:11:42.053Z",
  "wanted": [
   {
    "id": "806a352f-7026-44bc-9101-d8dc8f9bd449",
@@ -980,7 +998,7 @@ Response `200`:
 ```json
 {
  "ok": true,
- "visit": "065d7f2a0fd4",
+ "visit": "e75e4af08599",
  "messages": 1,
  "photos": 0,
  "voice": 0,
@@ -988,7 +1006,7 @@ Response `200`:
 }
 ```
 
-The reply that went out (to a stand-in here): `"Still to answer: Desired system size in kWp; Does the customer want smart energy management; When should the project be carried out and 9 more.\nPhotos still needed: Roof surfaces to cover; Roof surfaces not to cover; Roof tile and 8 more."`
+The reply that went out (to a stand-in here): `"Message received. It did not answer any of the open questions.\n\n*Photos still needed (11)*\n- Roof surfaces to cover\n- Roof surfaces not to cover\n- Roof tile\n- Open meter cabinet\n- and 7 more\n\n*Still to answer (11)*\n- Desired system size in kWp\n- Does the customer want smart energy management\n- When should the project be carried out\n- Ownership\n- and 7 more"`
 
 ### `POST /webhooks/status`
 Delivery reports. They are accepted and not used.
@@ -1100,7 +1118,7 @@ Response `200`:
   "cached": 0,
   "seconds": 0,
   "tokens": 0,
-  "changes": 8
+  "changes": 10
  }
 }
 ```
@@ -1111,7 +1129,7 @@ A recorded visit step by step, for "Play as live visit": the result after the fi
 Response `200`:
 ```json
 {
- "id": "065d7f2a0fd4",
+ "id": "e75e4af08599",
  "template": "the template",
  "transcript": "the conversation",
  "steps": [
@@ -1147,8 +1165,8 @@ The older form of `GET /api/visits/<id>`. Same answer.
 Response `200`:
 ```json
 {
- "id": "065d7f2a0fd4",
- "version": 8,
+ "id": "e75e4af08599",
+ "version": 10,
  "…": "as above"
 }
 ```

@@ -77,7 +77,7 @@ export function photoSlots(items, photos) {
       id: part.id, itemId: item.id, kind: "photo", label: `${clean(item.title)}: ${clean(part.title) || clean(item.title)}`, segmentKey: item.segmentKey, required: !!part.required,
       state: good.length ? "filled" : mine.length ? "rejected" : "missing",
       reason: !good.length && mine.length ? mine.at(-1).reason : null,
-      photos: mine.map((ph) => ({ sourceId: ph.sourceId, file: ph.file, usable: ph.usable, reason: ph.reason, risks: ph.risks, read: ph.read, by: ph.slot.by })),
+      photos: mine.map((ph) => ({ sourceId: ph.sourceId, file: ph.file, usable: ph.usable, reason: ph.reason, risks: ph.risks, read: ph.read, by: ph.slot.by, ...(ph.origin === "whatsapp" ? { origin: ph.origin } : {}), ...(ph.marked ? { marked: true } : {}) })),
     };
   }
   return slots;
@@ -96,7 +96,7 @@ export function nearReading(a, b) {
 }
 
 /** The photos that fill no slot, so that a rejected or unplaced photo is still shown to the person who took it. */
-export const loosePhotos = (photos) => photos.filter((ph) => !ph.slot).map((ph) => ({ sourceId: ph.sourceId, file: ph.file, usable: ph.usable, reason: ph.reason }));
+export const loosePhotos = (photos) => photos.filter((ph) => !ph.slot).map((ph) => ({ sourceId: ph.sourceId, file: ph.file, usable: ph.usable, reason: ph.reason, ...(ph.origin === "whatsapp" ? { origin: ph.origin } : {}), ...(ph.marked ? { marked: true } : {}) }));
 
 /**
  * Printed values against said values. Changes `tasks` and `facts` in place and returns the conflicts.

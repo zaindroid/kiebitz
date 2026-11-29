@@ -10,7 +10,7 @@ import { runLive } from "./core/live.mjs";
 import { createStore, transcriptOf, parseLines } from "./core/store.mjs";
 import { createListener } from "./core/listen.mjs";
 import { createSpeaker } from "./core/speak.mjs";
-import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply, messageReply } from "./core/whatsapp.mjs";
+import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingReply, messageReply, messageFacts, unfitMessage } from "./core/whatsapp.mjs";
 import { sniff } from "./core/uploads.mjs";
 import { createLinks, createVerifier } from "./core/homeowner.mjs";
 import { createHash } from "node:crypto";
@@ -100,7 +100,13 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     }
     return seen.get(key);
   };
-  const extras = async (visit) => ({ photos: await pool(photosOf(visit).map((source) => () => look(visit, source)), 3), signatures: visit.signatures || {} });
+  // a photo the installer marked as not right counts as unusable, whatever the check said
+  const marked = (source, photo) => (source.unfit ? { ...photo, usable: false, problems: [{ id: "marked", text: source.unfit.reason }], reason: source.unfit.reason, read: null, marked: true } : photo);
+  const extras = async (visit) => ({ photos: await pool(photosOf(visit).map((source) => () => look(visit, source).then((photo) => marked(source, photo))), 3), signatures: visit.signatures || {} });
+  // notices: something arrived from outside (a WhatsApp message), told to the pages that have the visit open
+  const watchers = new Map();
+  const notify = (id, notice) => { for (const tell of watchers.get(id) || []) tell(notice); };
+  const watch = (id, tell) => { if (!watchers.has(id)) watchers.set(id, new Set()); watchers.get(id).add(tell); return () => watchers.get(id)?.delete(tell); };
   const engine = createEngine({ store, template, decide, generate, extras, onChange: runlog ? (event) => runlog.change(event) : null });
   // the hand-written answer keys of the recorded visits, by visit id
   const keys = new Map();
@@ -207,10 +213,11 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     const file = added.photos ? store.get(visit.id).sources.find((x) => !had.has(x.id) && x.file)?.file || null : null;
     engine.touch(visit.id).then(() => {
       const data = engine.peek(visit.id);
-      if (!data || !whatsapp) return null;
+      if (!data) return null;
       const open = data.result.verdict.blockers.map((b) => b.id).join(","), repeat = listed.get(visit.id) === open;
       listed.set(visit.id, open);
-      return whatsapp.send(msg.from, messageReply({ before, after: data.result, file, text: text.trim(), repeat }));
+      notify(visit.id, { source: "whatsapp", sender, kind: file ? "photo" : added.voice ? "voice" : "text", text: text.trim().slice(0, 200), file, ...messageFacts({ before, after: data.result, file }) });
+      return whatsapp ? whatsapp.send(msg.from, messageReply({ before, after: data.result, file, text: text.trim(), repeat })) : null;
     }).catch((error) => console.error(error.message || error));
     return { ok: true, visit: visit.id, ...added };
   }
@@ -289,6 +296,20 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       res.writeHead(200, { ...SECURITY, "content-type": TYPES[extname(path)] || "application/octet-stream", "cache-control": "private, max-age=3600" });
       res.end(readFileSync(path));
     }],
+    // the installer says a photo is not right: it no longer counts, and whoever sent it on WhatsApp is asked to send it again
+    ["POST", /^\/api\/visits\/([a-z0-9-]+)\/files\/([a-f0-9]{20}\.[a-z0-9]{2,4})\/unfit$/, async (req, res, [id, name]) => {
+      const visit = store.get(id), source = visit.sources.find((s) => s.kind === "photo" && s.file === name);
+      if (!source) throw fail(404, "Not found.");
+      const json = await readJson(req);
+      const reason = String(json.reason || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 200) || "It does not show what is needed.";
+      const slot = Object.values(engine.peek(id)?.result.slots || {}).find((s) => s.photos.some((p) => p.file === name));
+      source.unfit = { reason, at: new Date().toISOString() };
+      store.update(id, { sources: visit.sources });
+      engine.touch(id);
+      let told = false;
+      if (source.origin === "whatsapp" && visit.phone && whatsapp) told = !!(await whatsapp.send(visit.phone, unfitMessage(slot?.label, reason)).catch((error) => { quiet(error); return null; }))?.sent;
+      send(res, 200, { ok: true, told });
+    }],
     ["GET", /^\/api\/visits\/([a-z0-9-]+)\/events$/, async (req, res, [id]) => { // server-sent events: one message per change
       store.get(id);
       res.writeHead(200, { ...SECURITY, "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", connection: "keep-alive", "x-accel-buffering": "no" });
@@ -296,8 +317,9 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       write("hello", { version: engine.peek(id)?.version || 0 });
       const off = engine.subscribe(id, (event) => write("result", event));
       const offPosition = positions.subscribe(id, (position) => write("position", position || { cleared: true }));
+      const offNotice = watch(id, (notice) => write("notice", notice));
       const beat = setInterval(() => res.write(": still here\n\n"), 25000);
-      req.on("close", () => { off(); offPosition(); clearInterval(beat); });
+      req.on("close", () => { off(); offPosition(); offNotice(); clearInterval(beat); });
     }],
     // the floor plan: a photo, its four corners, the flattened picture, and the 3D model made from it
     ["POST", /^\/api\/visits\/([a-z0-9-]+)\/plan\/photo$/, async (req, res, [id]) => {

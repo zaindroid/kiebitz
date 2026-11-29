@@ -416,6 +416,53 @@ function drawGuide() {
   ].filter(Boolean));
 }
 
+// ---- what came in over WhatsApp: a notice when it arrives, and a list where a photo can be marked as not right ----
+const UNFIT = ["Wrong thing in the photo", "Too dark or blurry", "Not all of it is visible"];
+let noticeTimer = 0;
+function showNotice(n) {
+  const what = n.kind === "photo"
+    ? (n.fits ? (n.usable === false ? `a photo for "${n.fits}" that cannot be used: ${n.reason || "not clear enough"}` : `a photo that fits "${n.fits}"`) : "a photo that fits nothing on the checklist")
+    : n.noted?.length ? `${n.kind === "voice" ? "a voice message" : "a message"} that filled ${n.noted.join(", ")}` : `"${n.text}" (it answers nothing that is open)`;
+  const box = $("toast");
+  box.dataset.state = n.kind === "photo" && (!n.fits || n.usable === false) ? "warn" : "ok";
+  box.replaceChildren(icon("chat", 18), el("span", { class: "grow", text: `WhatsApp from ${n.sender || "the customer"}: ${what}.` }),
+    el("button", { class: "link", type: "button", onclick: () => { box.hidden = true; go("add"); $("inbox").scrollIntoView({ behavior: "smooth", block: "start" }); }, text: "View" }));
+  box.hidden = false;
+  navigator.vibrate?.(80);
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { box.hidden = true; }, 12000);
+}
+async function markUnfit(file, reason) {
+  const key = `wa:${file}`;
+  mark(key, { busy: true, asking: false, note: "Telling the customer…" });
+  draw();
+  try {
+    const out = await call(`/api/visits/${encodeURIComponent(data.id)}/files/${encodeURIComponent(file)}/unfit`, { method: "POST", json: { reason } });
+    mark(key, { busy: false, note: out.told ? "The customer was asked on WhatsApp to send it again." : "Marked as not right. No WhatsApp message could be sent." });
+  } catch (error) { mark(key, { busy: false, note: error.offline ? "This needs a connection." : error.message }); }
+  draw();
+}
+function drawInbox(result) {
+  const photos = [...Object.values(result.slots || {}).flatMap((slot) => slot.photos.filter((p) => p.origin === "whatsapp").map((p) => ({ ...p, fits: short(slot.label) }))),
+    ...(result.loosePhotos || []).filter((p) => p.origin === "whatsapp").map((p) => ({ ...p, fits: null }))];
+  const texts = (data.transcript?.segments || []).filter((s) => s.message).slice(-5).reverse();
+  const box = $("inbox");
+  box.hidden = !photos.length && !texts.length;
+  if (box.hidden) return;
+  box.replaceChildren(el("h2", { class: "part" }, el("span", { text: "From WhatsApp" }), el("span", { class: "mono", text: String(photos.length + texts.length) })),
+    ...photos.map((p) => {
+      const state = local.get(`wa:${p.file}`) || {};
+      const [dot, word] = p.marked ? ["miss", "Marked not right"] : !p.usable ? ["miss", "Cannot be used"] : p.fits ? ["ok", "Fits"] : ["warn", "Fits nothing"];
+      return el("article", { class: "card ask wa" },
+        el("a", { class: "pic", href: fileUrl(p.file), target: "_blank", rel: "noopener" }, el("img", { src: fileUrl(p.file), alt: p.fits || "Photo from WhatsApp", loading: "lazy" })),
+        el("div", { class: "mid" }, el("h2", { text: p.fits || "Not on the checklist" }), el("span", { class: "pill" }, el("i", { class: `dot ${dot}` }), word),
+          el("div", { class: "why", text: state.note || (!p.usable ? p.reason : "") || "" }),
+          state.asking ? el("div", { class: "chips" }, UNFIT.map((reason) => el("button", { class: "chip", type: "button", onclick: () => markUnfit(p.file, reason), text: reason }))) : null,
+          !p.marked && !state.asking && !state.busy ? el("button", { class: "btn ghost small", type: "button", onclick: () => { mark(`wa:${p.file}`, { asking: true }); draw(); }, text: "Not right, ask again" }) : null));
+    }),
+    texts.length ? el("div", { class: "rows" }, texts.map((s) => el("div", null, el("span", { class: "what" }, icon("chat", 16)), el("span", { class: "grow", text: `${s.speaker}: ${s.text}` })))) : "");
+}
+
 function draw() {
   if (!data) return;
   const result = shownResult(), things = openThings(data.template, result), v = result.verdict;
@@ -447,6 +494,7 @@ function draw() {
   // 2. Add: one thing at a time
   drawNext(v.conflicts || [], [...asks, ...shots, ...ready]);
   drawStrip(result);
+  drawInbox(result);
 
   // 4. Finish: the verdict, the signatures, and the rest
   const box = $("verdict");
@@ -501,13 +549,14 @@ function listen(id) {
   if (events) events.close();
   events = new EventSource(`/api/visits/${encodeURIComponent(id)}/events`);
   events.addEventListener("result", () => { refresh().catch(() => {}); where?.refresh(); });
+  events.addEventListener("notice", (message) => showNotice(JSON.parse(message.data)));
   events.addEventListener("position", (message) => { position = JSON.parse(message.data); where?.onPosition(position); $("twin").setMarker?.(position); drawPlace(); if (tab === "site") drawGuide(); });
 }
 
 async function open(id) {
   data = null; position = null; local.clear(); skipped.clear(); order.clear();
   focus = null; twinFor = null; seen = 0; opened = false; listening = null;
-  $("got").replaceChildren(); $("missing").replaceChildren(); $("twin").hidden = true;
+  $("got").replaceChildren(); $("missing").replaceChildren(); $("twin").hidden = true; $("inbox").hidden = true; $("toast").hidden = true;
   $("next").replaceChildren(el("h2", { text: "Reading the visit…" }));
   $("clashes").replaceChildren(); $("strip").replaceChildren();
   $("verdict").replaceChildren(el("h2", { text: "Reading the visit…" })); $("verdict").dataset.state = "";

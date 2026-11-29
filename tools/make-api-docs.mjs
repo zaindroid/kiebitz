@@ -257,12 +257,14 @@ try {
   route("GET", "/api/visits/<id>/files/<file>", "A stored photo or signature, by the `file` name the app gave it.", { res: file });
   route("POST", "/api/visits/<id>/signature/<item id>", "A signature drawn on the device, as PNG. Optional `?name=` for the name of the person signing. Taken only when the item's state is `ready`.", { request: "the PNG as the body.", res: signature });
   route("POST", "/api/visits/<id>/chat", "An exported WhatsApp chat: `_chat.txt`, or the zip WhatsApp makes with its media.", { request: "the file as the body. Sent here: `data/samples/whatsapp/_chat.txt`.", res: chat });
+  route("POST", "/api/visits/<id>/files/<file>/unfit", "The installer says a photo is not right. It no longer fills its slot, and if it came in over WhatsApp the sender is asked to send it again.",
+    { request: "`{reason}`, a short sentence; optional.", res: need(await call("POST", `${V}/files/${photo.data.file}/unfit`, { json: { reason: "Too dark or blurry" } }), 200, "unfit"), note: "`told` says whether a WhatsApp message went out. The photo then has `usable: false`, `marked: true` and the reason." });
   route("POST", "/api/visits/<id>/phone", "The customer's phone number for this visit.", { request: "`{phone}` with the country code; an empty value removes it.", res: phone });
 
   say("## The event stream");
-  route("GET", "/api/visits/<id>/events", "Server-sent events (`EventSource`). One `hello` on connect, a `result` whenever the result changed (then fetch the visit again), a `position` whenever the installer's position changed, and a comment line every 25 seconds to keep the connection open.",
+  route("GET", "/api/visits/<id>/events", "Server-sent events (`EventSource`). One `hello` on connect, a `result` whenever the result changed (then fetch the visit again), a `position` whenever the installer's position changed, a `notice` when a WhatsApp message came in, and a comment line every 25 seconds to keep the connection open.",
     { res: { status: 200, kind: "text/event-stream" }, show: events.split("\n\n").filter((e) => e.startsWith("event:")).filter((e, i, all) => all.findIndex((x) => x.split("\n")[0] === e.split("\n")[0]) === i).map((e) => (e.length > 900 ? e.slice(0, 900) + "…" : e)).join("\n\n") });
-  say("`result`: `version` (compare with the visit's), `changed` (what changed, with `from` and `to` states and the new `valueLabel`; use it to highlight items) and `sources`. `position`: see below; `{\"cleared\": true}` when the dot was removed.");
+  say("`result`: `version` (compare with the visit's), `changed` (what changed, with `from` and `to` states and the new `valueLabel`; use it to highlight items) and `sources`. `position`: see below; `{\"cleared\": true}` when the dot was removed. `notice`: `{source: \"whatsapp\", sender, kind: \"photo\" | \"text\" | \"voice\", text, file, fits, usable, reason, noted}`; `fits` is the photo slot it filled or null, `noted` the answers it filled.");
 
   say("## Floor plan, scan and the 3D model");
   route("POST", "/api/visits/<id>/plan/photo", "A photo of a paper floor plan. Answers with a first guess of the four corners of the outer walls (top-left first, clockwise, as fractions of the picture) and the room names read on the plan.", { request: "the image as the body.", res: planPhoto });

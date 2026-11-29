@@ -148,6 +148,17 @@ export function missingReply(result, max = 4) {
   return [block("Photos still needed", shots), block("Still to answer", said)].filter(Boolean).join("\n\n").slice(0, 900);
 }
 
+/** The message to the sender when the installer has marked a photo as not right. */
+export const unfitMessage = (slotLabel, reason) => `The photo you sent${slotLabel ? ` for *${shortName({ label: slotLabel })}*` : ""} cannot be used: ${String(reason || "it does not show what is needed").replace(/[.\s]+$/, "")}. Please send it again.`;
+
+/** What one message did, as plain facts for a notice on the installer's phone: {fits, usable, reason, noted}. */
+export function messageFacts({ before = null, after, file = null }) {
+  const slot = file ? Object.values(after.slots || {}).find((s) => s.photos.some((p) => p.file === file)) : null;
+  const photo = file ? (slot ? slot.photos.find((p) => p.file === file) : (after.loosePhotos || []).find((p) => p.file === file)) : null;
+  const noted = Object.values(after.tasks || {}).filter((t) => !t.hidden && t.state === "filled" && before && before.tasks?.[t.id]?.state !== "filled").map((t) => shortName(t));
+  return { fits: slot ? shortName(slot) : null, usable: photo ? !!photo.usable : null, reason: photo?.reason || null, noted };
+}
+
 /**
  * The reply to one message: first what that message did (the photo was saved or could not be used, an
  * answer was noted), then what is still missing. The full list is sent when it has changed or when the

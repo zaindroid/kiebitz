@@ -21,6 +21,7 @@
   <span class="pill" id="net" hidden></span>
 </header>
 <div class="progress slim" aria-hidden="true"><i id="bar"></i></div>
+<div class="toast" id="toast" role="status" hidden></div>
 <div class="note center" id="tool-note" aria-live="polite"></div>
 
 <!-- 1. Talk: the conversation fills the checklist. What was heard is ticked on top, what is missing is below. -->
@@ -44,6 +45,7 @@
     <input id="say-text" type="text" maxlength="2000" placeholder="Type what was said" autocomplete="off" aria-label="What was said">
     <button type="submit" id="say-send" aria-label="Add"></button>
   </form>
+  <section class="inbox" id="inbox" aria-label="From WhatsApp" hidden></section>
   <section class="strip" id="strip" aria-label="Photos that are in"></section>
 </main>
 

@@ -96,6 +96,15 @@ test("server: a signed inbound message from a linked number fills the item and g
     const stranger = JSON.stringify({ channel: "whatsapp", message_type: "text", from: "4915100000000", text: "The roof is flat tile.", message_uuid: "m-3" });
     assert.deepEqual((await post(stranger, { authorization: jwt(stranger, "sig-secret") })).data, { ignored: true });
     assert.equal(replies.length, 2);
+    // the installer says the photo is not right: it no longer fills its slot, and the sender is asked for another one
+    const sent = Object.values((await t.call(`/api/visits/${id}`)).data.result.slots).find((x) => x.photos.length).photos[0];
+    assert.deepEqual([sent.usable, sent.origin], [true, "whatsapp"]);
+    const unfit = await t.call(`/api/visits/${id}/files/${sent.file}/unfit`, { method: "POST", json: { reason: "This is the garage, not the roof." } });
+    assert.deepEqual([unfit.status, unfit.data], [200, { ok: true, told: true }]);
+    assert.equal(replies[2][1], "The photo you sent for *Roof surfaces* cannot be used: This is the garage, not the roof. Please send it again.");
+    const roof = await until(async () => { const s = Object.values((await t.call(`/api/visits/${id}`)).data.result.slots).find((x) => x.photos.length); return s.state === "rejected" && s; });
+    assert.deepEqual([roof.photos[0].usable, roof.photos[0].marked, roof.photos[0].reason], [false, true, "This is the garage, not the roof."]);
+    assert.equal((await t.call(`/api/visits/${id}/files/00000000000000000000.jpg/unfit`, { method: "POST", json: {} })).status, 404);
     assert.equal((await t.call("/webhooks/status", { method: "POST", body: "{}", headers: { authorization: jwt("{}", "sig-secret") } })).status, 200);
     assert.equal((await t.call("/webhooks/status", { method: "POST", body: "{}" })).status, 401);
   } finally { await t.close(); }
