@@ -151,4 +151,9 @@ $("back").href = `index.html?visit=${encodeURIComponent(visit)}`;
 (async () => {
   try { const { visits } = await api("/api/visits"); $("name").textContent = visits.find((v) => v.id === visit)?.name || "Unknown visit"; } catch { /* the name is only a label */ }
   show();
+  // a photo of the plan that is already there, for example sent by the customer on WhatsApp, is loaded straight away
+  try {
+    const plan = await api(`/api/visits/${encodeURIComponent(visit)}/plan`);
+    if (!plan.has && plan.photo) { await take(await (await fetch(`/api/visits/${encodeURIComponent(visit)}/files/${encodeURIComponent(plan.photo)}`)).blob()); $("pick-note").textContent = `This plan was already sent for the visit. ${$("pick-note").textContent}`; }
+  } catch { /* the page still works without it */ }
 })();

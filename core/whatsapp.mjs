@@ -141,32 +141,36 @@ const shortName = (x) => String(x.label || "").split(": ").pop().replace(/[?.]+$
 
 // What a customer can most easily send from home comes first: these photos, then these questions.
 const EASY_PHOTOS = [/meter cabinet/i, /current heating system/i, /nameplate/i, /roof tile/i, /roof surfaces to cover/i];
-const EASY_ASKS = [/system size/i, /when should/i, /competing offer/i];
+const EASY_ASKS = [/system size/i, /competing offer/i];
+// Not asked on WhatsApp: the date is set where the customer booked, and the rest is for the installer on site.
+const NOT_ASKED = [/when should the project/i];
 const rank = (order) => (b) => { const at = order.findIndex((re) => re.test(b.label)); return at < 0 ? order.length : at; };
-/** The few things to ask for next: at most `max`, photos and questions mixed, the easy ones first. */
-export function nextThings(result, max = 4) {
+/**
+ * The few things to ask for next: at most `max`, the easy ones first. Photos come before questions, because
+ * a photo is what a customer can give best from home; `more` are extra things to send, such as the floor plan.
+ */
+export function nextThings(result, max = 4, more = []) {
   const blockers = result.verdict.blockers || [];
   const shots = blockers.filter((b) => b.kind === "photo").sort((a, b) => rank(EASY_PHOTOS)(a) - rank(EASY_PHOTOS)(b));
-  const asks = blockers.filter((b) => b.kind !== "photo").sort((a, b) => rank(EASY_ASKS)(a) - rank(EASY_ASKS)(b));
-  const half = Math.ceil(max / 2), picked = [...shots.slice(0, half), ...asks.slice(0, max - Math.min(half, shots.length))];
-  return [...picked, ...shots.slice(half)].slice(0, max).sort((a, b) => (b.kind === "photo") - (a.kind === "photo"));
+  const asks = blockers.filter((b) => b.kind !== "photo" && !NOT_ASKED.some((re) => re.test(b.label))).sort((a, b) => rank(EASY_ASKS)(a) - rank(EASY_ASKS)(b));
+  return [...shots.slice(0, 2), ...more, ...shots.slice(2), ...asks].slice(0, max);
 }
 const boxLine = (b) => (b.kind === "photo" ? `☐ Photo: ${shortName(b)}` : `☐ ${shortName(b)}?`);
 
 /** What to send next, as a short checklist: a few open boxes, never the whole list. */
-export function missingReply(result, max = 4) {
-  if (result.verdict.ready) return "✅ That is everything. Thank you!";
-  return nextThings(result, max).map(boxLine).join("\n");
+export function missingReply(result, max = 4, more = []) {
+  const next = nextThings(result, max, more);
+  return next.length ? next.map(boxLine).join("\n") : "✅ That is everything. Thank you!";
 }
 
 /**
  * The first message to a customer: short, and with only a few things to send. Sent when the booking
  * arrives, or as the answer to their first message.
  */
-export function greeting(name, result) {
-  const hello = `Hi${name ? ` ${String(name).trim().split(/\s+/)[0]}` : ""}, your installer visit is booked.`;
-  if (result.verdict.ready) return `${hello} We already have everything we need. Thank you!`;
-  return [`${hello} To save time on the day, please send me:`, missingReply(result, 4), "Just reply here, one at a time."].join("\n\n");
+export function greeting(name, result, { date = "", more = [] } = {}) {
+  const hello = `Hi${name ? ` ${String(name).trim().split(/\s+/)[0]}` : ""}, your installer visit is booked${date ? ` for ${date}` : ""}.`;
+  if (!nextThings(result, 4, more).length) return `${hello} We already have everything we need. Thank you!`;
+  return [`${hello} To save time on the day, please send me:`, missingReply(result, 4, more), "Just reply here, one at a time."].join("\n\n");
 }
 
 /** The lines a booking brings: its answers as "Question: answer", and its free notes sentence by sentence. */
@@ -203,8 +207,8 @@ export function messageFacts({ before = null, after, file = null }) {
  * The reply to one message: a tick or a warning for what that message did, then the next few things to
  * send. When nothing has changed the list is left out, so the same text is not sent twice; "list" asks for it.
  */
-export function messageReply({ before = null, after, file = null, text = "", repeat = false, hello = "" }) {
-  const v = after.verdict, head = [], asked = /^\s*(list|status|what is missing|\?)\s*$/i.test(text);
+export function messageReply({ before = null, after, file = null, text = "", repeat = false, hello = "", more = [], did = "" }) {
+  const v = after.verdict, head = did ? [did] : [], asked = /^\s*(list|status|what is missing|\?)\s*$/i.test(text);
   if (file) {
     const slot = Object.values(after.slots || {}).find((s) => s.photos.some((p) => p.file === file));
     const photo = slot ? slot.photos.find((p) => p.file === file) : (after.loosePhotos || []).find((p) => p.file === file);
@@ -215,6 +219,7 @@ export function messageReply({ before = null, after, file = null, text = "", rep
   const noted = Object.values(after.tasks || {}).filter((t) => !t.hidden && t.state === "filled" && before && before.tasks?.[t.id]?.state !== "filled");
   for (const t of noted.slice(0, 3)) head.push(`✅ ${shortName(t)}: ${t.valueLabel ?? t.value}`);
   if (!noted.length && text && !asked && !file) head.push("Thanks. That did not answer one of the open points.");
-  const tail = v.ready ? "✅ That is everything. Thank you!" : repeat && !asked ? "" : `${head.length ? "Next:" : "Still open:"}\n${missingReply(after, 3)}`;
+  const left = nextThings(after, 3, more);
+  const tail = !left.length ? "✅ That is everything. Thank you!" : repeat && !asked ? "" : `${head.length ? "Next:" : "Still open:"}\n${missingReply(after, 3, more)}`;
   return [hello, head.join("\n"), tail].filter(Boolean).join("\n\n").slice(0, 1200);
 }

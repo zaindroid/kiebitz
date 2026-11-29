@@ -83,14 +83,14 @@ test("server: a signed inbound message from a linked number fills the item and g
     const data = await until(async () => { const d = (await t.call(`/api/visits/${id}`)).data; return d.result.tasks.tile.state === "filled" && d; });
     assert.deepEqual([data.result.tasks.tile.valueLabel, data.result.tasks.tile.evidence[0].speaker, data.result.tasks.tile.evidence[0].message], ["Pantile", "Peter", true]);
     await until(() => replies.length === 1);
-    assert.deepEqual(replies[0], ["491701234567", "Hi Peter, this is the assistant of your installer.\n\n✅ Tile type: Pantile\n\nNext:\n☐ Photo: Roof surfaces"]);
+    assert.deepEqual(replies[0], ["491701234567", "Hi Peter, this is the assistant of your installer.\n\n✅ Tile type: Pantile\n\nNext:\n☐ Photo: Roof surfaces\n☐ Photo: Floor plan of the house (a paper plan is fine)"]);
 
     // an image, proved by the shared secret in the address instead of a signature
     const image = JSON.stringify({ channel: "whatsapp", message_type: "image", from: "491701234567", image: { url: "https://api.nexmo.com/v1/files/abc" }, message_uuid: "m-2" });
     const viaKey = await t.call("/webhooks/inbound?key=url-secret", { method: "POST", body: image, headers: { "content-type": "application/json" } });
     assert.deepEqual([viaKey.status, viaKey.data.photos], [200, 1]);
     await until(() => replies.length === 2);
-    assert.equal(replies[1][1], "✅ Photo: Roof surfaces\n\n✅ That is everything. Thank you!");
+    assert.equal(replies[1][1], "✅ Photo: Roof surfaces\n\nNext:\n☐ Photo: Floor plan of the house (a paper plan is fine)");
 
     // a number that is not linked to a visit is ignored, and nothing is sent to it
     const stranger = JSON.stringify({ channel: "whatsapp", message_type: "text", from: "4915100000000", text: "The roof is flat tile.", message_uuid: "m-3" });
@@ -189,10 +189,15 @@ test("an answer or a photo that cannot be placed is asked back with numbered cho
     };
     // words that fit no option: the question is put with its options
     assert.equal(await say({ message_type: "text", text: "Saturday works for us" }), "I could not match that to the checklist. Tile type?\n1. Pantile\n2. Flat tile\nReply with the number.");
-    assert.equal(await say({ message_type: "text", text: "1" }), "✅ Tile type: Pantile\n\nNext:\n☐ Photo: Roof surfaces");
+    assert.equal(await say({ message_type: "text", text: "1" }), "✅ Tile type: Pantile\n\nNext:\n☐ Photo: Roof surfaces\n☐ Photo: Floor plan of the house (a paper plan is fine)");
     // a photo the check cannot place: the sender says which one it is
-    assert.equal(await say({ message_type: "image", image: { url: "https://api.nexmo.com/v1/files/abc" } }), "Thanks for the photo. Which one is it?\n1. Roof surfaces\n2. None of these\nReply with the number.");
-    assert.equal(await say({ message_type: "text", text: "1" }), "✅ Photo: Roof surfaces\n\n✅ That is everything. Thank you!");
+    assert.equal(await say({ message_type: "image", image: { url: "https://api.nexmo.com/v1/files/abc" } }), "Thanks for the photo. Which one is it?\n1. Roof surfaces\n2. Floor plan of the house\n3. None of these\nReply with the number.");
+    assert.equal(await say({ message_type: "text", text: "1" }), "✅ Photo: Roof surfaces\n\nNext:\n☐ Photo: Floor plan of the house (a paper plan is fine)");
+    // the floor plan is asked for too; a photo said to be the plan waits for the installer on the plan page
+    assert.equal(await say({ message_type: "image", image: { url: "https://api.nexmo.com/v1/files/abc" } }), "Thanks for the photo. Which one is it?\n1. Floor plan of the house\n2. None of these\nReply with the number.");
+    assert.equal(await say({ message_type: "text", text: "1" }), "✅ Floor plan\n\n✅ That is everything. Thank you!");
+    const plan = (await t.call(`/api/visits/${made.data.id}/plan`)).data;
+    assert.deepEqual([plan.has, /^[a-f0-9]{20}\.jpg$/.test(plan.photo)], [false, true]);
     const data = (await t.call(`/api/visits/${made.data.id}`)).data;
     assert.equal(Object.values(data.result.slots).find((slot) => slot.label === "Roof: Roof surfaces").state, "filled");
   } finally { await t.close(); }

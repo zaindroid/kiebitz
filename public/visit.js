@@ -423,7 +423,7 @@ function drawGuide() {
 const UNFIT = ["Wrong thing in the photo", "Too dark or blurry", "Not all of it is visible"];
 let noticeTimer = 0;
 function showNotice(n) {
-  const what = n.kind === "photo"
+  const what = n.kind === "plan" ? "the floor plan. Open On site to make the model from it" : n.kind === "photo"
     ? (n.fits ? (n.usable === false ? `a photo for "${n.fits}" that cannot be used: ${n.reason || "not clear enough"}` : `a photo that fits "${n.fits}"`) : "a photo that fits nothing on the checklist")
     : n.noted?.length ? `${n.kind === "voice" ? "a voice message" : "a message"} that filled ${n.noted.join(", ")}` : `"${n.text}" (it answers nothing that is open)`;
   const box = $("toast");

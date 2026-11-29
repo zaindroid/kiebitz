@@ -192,6 +192,17 @@ export function createApp({ decide, generate = null, listen = null, speak = null
   /** A webhook is taken only when Vonage signed it, or when it carries the shared secret in its address. */
   const fromVonage = (req, url, body) => signedByVonage(req.headers.authorization, body, signatureSecret) || sameSecret(url.searchParams.get("key"), webhookSecret);
   const listed = new Map(); // visit id -> the open items the last reply listed
+  // the floor plan is asked for on WhatsApp for as long as the visit has neither a plan nor a photo of one
+  const PLAN = { id: "plan", kind: "photo", label: "Floor plan of the house (a paper plan is fine)" };
+  const wantPlan = (id) => { const v = store.get(id); return !v.plan && !v.planPhoto ? [PLAN] : []; };
+  const keepAsPlan = (id, file) => { // a photo that is the floor plan: no longer one of the checklist photos, and ready for the plan page
+    const v = store.get(id), source = v.sources.find((x) => x.file === file);
+    if (!source) return false;
+    source.kind = "plan";
+    store.update(id, { sources: v.sources, planPhoto: { file, mime: source.mime } });
+    seen.delete(`${id}/${source.id}`);
+    return true;
+  };
   // a question the assistant asked back on WhatsApp and is waiting on: visit id -> {kind, label, options, file, until}
   const pending = new Map();
   const optionsFor = (blocker) => { // the fixed answers of a checklist question, or null when it is free text
@@ -219,12 +230,13 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     // is this the answer to a question the assistant asked back?
     const wait = pending.get(visit.id), live = wait && wait.until > Date.now() && msg.message_type === "text" && text ? wait : null;
     pending.delete(visit.id);
-    let file = null, added = null;
+    let file = null, added = null, did = "";
     if (live?.kind === "slot") { // "which photo is it?"
       const choice = pickOption(live.options, text);
       if (choice) {
         const source = visit.sources.find((x) => x.file === live.file);
-        if (choice.id && source) { source.slot = choice.id; store.update(visit.id, { sources: visit.sources }); seen.delete(`${visit.id}/${source.id}`); file = live.file; added = { messages: 0, photos: 1, voice: 0, skipped: 0 }; text = ""; }
+        if (choice.id === "plan" && source) { keepAsPlan(visit.id, live.file); did = "✅ Floor plan"; added = { messages: 0, photos: 1, voice: 0, skipped: 0 }; text = ""; }
+        else if (choice.id && source) { source.slot = choice.id; store.update(visit.id, { sources: visit.sources }); seen.delete(`${visit.id}/${source.id}`); file = live.file; added = { messages: 0, photos: 1, voice: 0, skipped: 0 }; text = ""; }
         else { if (whatsapp) whatsapp.send(msg.from, "No problem, thanks.").catch(quiet); return { ok: true, visit: visit.id, messages: 0, photos: 0, voice: 0, skipped: 0 }; }
       }
     } else if (live?.kind === "ask") { // "please pick one" or "please reply with just the answer"
@@ -235,6 +247,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       added = await takeMessage(visit.id, { sender, at, text, media, uuid });
       if (!added.messages && !added.photos && !added.voice) return { ignored: true };
       file = added.photos ? store.get(visit.id).sources.find((x) => !had.has(x.id) && x.file)?.file || null : null;
+      if (file && /floor ?plan|grundriss/i.test(text) && wantPlan(visit.id).length && keepAsPlan(visit.id, file)) { did = "✅ Floor plan"; file = null; } // the caption says what it is
     }
     // answer with what this message did; when it could not be placed, ask back with a few numbered choices
     engine.touch(visit.id).then(() => {
@@ -245,15 +258,16 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const open = data.result.verdict.blockers.map((b) => b.id).join(","), repeat = !first && listed.get(visit.id) === open;
       listed.set(visit.id, open);
       const facts = messageFacts({ before, after: data.result, file });
-      notify(visit.id, { source: "whatsapp", sender, kind: file ? "photo" : added.voice ? "voice" : "text", text: text.slice(0, 200), file, ...facts });
+      notify(visit.id, { source: "whatsapp", sender, kind: did ? "plan" : file ? "photo" : added.voice ? "voice" : "text", text: text.slice(0, 200), file, ...facts });
       if (!whatsapp) return null;
       const hello = first ? `Hi ${sender.split(/\s+/)[0]}, this is the assistant of your installer.` : "";
-      const next = nextThings(data.result, 8), until = Date.now() + 15 * 60 * 1000;
+      const more = wantPlan(visit.id), next = nextThings(data.result, 8, more), until = Date.now() + 15 * 60 * 1000;
+      if (did) return whatsapp.send(msg.from, messageReply({ before, after: data.result, repeat: false, hello, more, did }));
       if (file && !facts.fits && facts.usable !== false) { // a photo the check could not place: let the sender say what it shows
-        const options = [...next.filter((b) => b.kind === "photo").slice(0, 3).map((b) => ({ id: b.id, label: b.label.split(": ").pop() })), { id: null, label: "None of these" }];
+        const options = [...next.filter((b) => b.kind === "photo").slice(0, 3).map((b) => ({ id: b.id, label: b.label.split(": ").pop().replace(/\s*\(.*\)$/, "") })), { id: null, label: "None of these" }];
         if (options.length > 1) { pending.set(visit.id, { kind: "slot", file, options, until }); return whatsapp.send(msg.from, [hello, askBack("Thanks for the photo. Which one is it?", options)].filter(Boolean).join("\n\n")); }
       }
-      if (!file && text && !facts.noted.length && !/^\s*(list|status|what is missing|\?)\s*$/i.test(text)) { // words that answered nothing: ask one question properly
+      if (!file && !did && text && !facts.noted.length && !/^\s*(list|status|what is missing|\?)\s*$/i.test(text)) { // words that answered nothing: ask one question properly
         const ask = next.find((b) => b.kind !== "photo");
         if (ask) {
           const label = ask.label.split(": ").pop().replace(/[?.]+$/, ""), options = optionsFor(ask);
@@ -261,7 +275,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
           return whatsapp.send(msg.from, [hello, askBack(`I could not match that to the checklist. ${label}?`, options)].filter(Boolean).join("\n\n"));
         }
       }
-      return whatsapp.send(msg.from, messageReply({ before, after: data.result, file, text, repeat, hello }));
+      return whatsapp.send(msg.from, messageReply({ before, after: data.result, file, text, repeat, hello, more }));
     }).catch((error) => console.error(error.message || error));
     return { ok: true, visit: visit.id, ...added };
   }
@@ -309,13 +323,14 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const json = await readJson(req), name = String(json.name || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 60);
       const job = String(json.job || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 40);
       const visit = store.create({ name: [job, name].filter(Boolean).join(", ") || "Booked visit", phone: json.phone });
-      const lines = bookingLines({ name, answers: json.answers, notes: json.notes });
+      const date = String(json.date || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 60); // the appointment, as the booking site words it
+      const lines = bookingLines({ name, answers: json.answers, notes: [date ? `The visit is booked for ${date}.` : "", json.notes || ""].filter(Boolean).join("\n") });
       if (lines.length) store.addLines(visit.id, lines, { origin: "booking" });
-      store.update(visit.id, { customer: name || null });
+      store.update(visit.id, { customer: name || null, appointment: date || null });
       let greeted = false;
       if (visit.phone && whatsapp && json.greet !== false) {
         const data = await engine.get(visit.id);
-        greeted = !!(await whatsapp.send(visit.phone, greeting(name, data.result)).catch((error) => { quiet(error); return null; }))?.sent;
+        greeted = !!(await whatsapp.send(visit.phone, greeting(name, data.result, { date, more: wantPlan(visit.id) })).catch((error) => { quiet(error); return null; }))?.sent;
         if (greeted) { store.update(visit.id, { greetedAt: new Date().toISOString() }); listed.set(visit.id, data.result.verdict.blockers.map((b) => b.id).join(",")); }
       } else engine.touch(visit.id);
       send(res, 201, { id: visit.id, name: visit.name, lines: lines.length, greeted });
@@ -439,7 +454,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     }],
     ["GET", /^\/api\/visits\/([a-z0-9-]+)\/plan$/, async (req, res, [id]) => {
       const visit = store.get(id);
-      if (!visit.plan) return send(res, 200, { has: false });
+      if (!visit.plan) return send(res, 200, { has: false, photo: visit.planPhoto?.file || null }); // a plan photo the customer sent waits for its corners
       const { result } = await engine.get(id);
       send(res, 200, { has: true, source: visit.plan.source || "plan", rooms: visit.plan.figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })), outline: outlineOf(visit.plan.figure),
         ...planPins({ figure: visit.plan.figure, result, manual: visit.plan.manual }), position: positions.get(id) });

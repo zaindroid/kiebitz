@@ -104,7 +104,7 @@ test("server: a flattened plan becomes a model in the page, with a pin linked to
     ? { corners: [{ x: 0.1, y: 0.1 }, { x: 0.9, y: 0.1 }, { x: 0.9, y: 0.9 }, { x: 0.1, y: 0.9 }], rooms: [{ name: "Hall", x: 0.3, y: 0.5 }] } : {}) });
   try {
     const { data: { id } } = await t.call("/api/visits", { method: "POST", json: {} });
-    assert.deepEqual((await t.call(`/api/visits/${id}/plan`)).data, { has: false });
+    assert.deepEqual((await t.call(`/api/visits/${id}/plan`)).data, { has: false, photo: null });
     assert.equal((await t.call(`/api/visits/${id}/twin`)).status, 404);
     const photo = await t.call(`/api/visits/${id}/plan/photo`, { method: "POST", body: fakePhoto("plan"), headers: { "content-type": "image/jpeg" } });
     assert.deepEqual([photo.status, photo.data.guessed, photo.data.corners[0], photo.data.labels], [201, true, [0.1, 0.1], [{ name: "Hall", x: 0.3, y: 0.5 }]]);
