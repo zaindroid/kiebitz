@@ -1,5 +1,8 @@
-// The installer's view, for a phone: one thing at a time. A button to talk, and one card with the next
-// thing that is open and its one action. Everything else is folded away under "Show everything".
+// The installer's view, for a phone, as the four steps of a visit:
+//   Talk     the conversation is listened to; what was heard is ticked on top, what is missing is listed below
+//   Add      what talking did not give: one thing at a time, photos taken on the spot, a WhatsApp chat
+//   On site  the model of the house, where you are in it, and what is open closest to you
+//   Finish   the verdict and the signatures
 // It keeps working with the network off: what is open is worked out on the phone, and photos and lines
 // wait in a queue until they can be sent.
 import { $, el, plural, clean } from "./dom.js";
@@ -10,6 +13,9 @@ import { net, call, abilities } from "./providers.js";
 import { queue, saved, drain } from "./queue.js";
 import { visibility } from "/lib/checklist.mjs";
 import { mountWhere } from "./where.js";
+import { mountTwin } from "./twin.js";
+import { headingBetween } from "./pose.js";
+import { reasonText, alertText } from "./map.js";
 
 let data = null, events = null, waiting = [], flushing = false, where = null, position = null;
 const skipped = new Set(); // what the installer put aside for now on this screen
@@ -110,43 +116,56 @@ async function addSpoken(text, speaker = "Installer") {
   const sent = await submitLine({ text, speaker, origin: "spoken" });
   if (!sent) toolNote(`Kept for later: ${text}`);
 }
+// Listening to the conversation: one tap, and the phone records in short stretches. Each stretch is written
+// down and added to the conversation while the next one is already being recorded, so the checklist
+// fills as people talk.
+const STRETCH_MS = 9000;
+let listening = null;
 function drawMic() {
   const box = $("mic"), able = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
-  let recording = null;
-  const word = el("b", { text: "READY" }), label = el("div", { class: "mic-say", text: able ? "Hold and talk. The checklist fills itself." : "This phone has no microphone here. Type it instead." });
-  const button = el("button", { class: "orb", type: "button", "aria-label": "Hold to talk", disabled: !able }, icon("mic", 24));
-  const show = (on, text) => { button.dataset.on = box.dataset.on = on ? "1" : ""; word.textContent = on ? "LIVE" : "READY"; label.textContent = text; };
-  const start = async (event) => {
-    event.preventDefault();
-    if (recording || !data) return;
-    try {
-      // with a connection the recording goes to the server; without one the browser listens on the device, if it can
-      if (net.online) recording = record().then((r) => ({ stop: async () => abilities.listen.online(await r.stop()) }));
-      else if (await abilities.listen.offlineReady()) recording = Promise.resolve(abilities.listen.offline());
-      else { toolNote("No connection, and this phone cannot listen on its own. Type it instead."); return; }
-      await recording;
-      show(true, "Listening… let go when done"); toolNote("");
-    } catch { recording = null; toolNote("The microphone could not be used. Type it instead."); }
+  const label = el("div", { class: "mic-say" }), sub = el("div", { class: "mic-sub" });
+  const button = el("button", { class: "orb", type: "button", "aria-label": "Start or stop listening", disabled: !able }, icon("mic", 28));
+  const show = () => {
+    const on = !!listening;
+    button.dataset.on = box.dataset.on = on ? "1" : "";
+    label.textContent = on ? "Listening…" : able ? "Tap, then talk to the customer" : "This phone has no microphone here";
+    sub.textContent = on ? "Tap again to stop. The checklist fills as you talk." : able ? "What is said fills the checklist by itself." : "Type what was said on the Add step.";
   };
-  const stop = async () => {
-    if (!recording) return;
-    const active = recording; recording = null;
-    show(false, "Hold and talk. The checklist fills itself.");
+  const takeDown = async (recording) => {
     try {
-      toolNote("Writing down what you said…");
-      const heard = await (await active).stop();
-      if (!heard.text) { toolNote("Nothing was heard. Try again."); return; }
-      toolNote(`Heard: ${heard.text}`);
-      await addSpoken(heard.text);
-    } catch (error) { toolNote(error.offline ? "The connection dropped. Please say it again, or type it." : error.message); }
+      const heard = await abilities.listen.online(await recording.stop());
+      if (heard.text) { toolNote(`Heard: ${heard.text}`); await addSpoken(heard.text, "Conversation"); }
+    } catch (error) { toolNote(error.offline ? "No connection: this part was not written down." : error.message); }
   };
-  button.addEventListener("pointerdown", start);
-  for (const type of ["pointerup", "pointercancel", "pointerleave"]) button.addEventListener(type, stop);
-  button.addEventListener("keydown", (event) => { if ((event.key === " " || event.key === "Enter") && !event.repeat) start(event); });
-  button.addEventListener("keyup", (event) => { if (event.key === " " || event.key === "Enter") stop(); });
-  button.addEventListener("contextmenu", (event) => event.preventDefault());
-  word.hidden = true;
-  box.replaceChildren(button, label, word);
+  const run = async (mine) => {
+    while (listening === mine) {
+      let recording;
+      try { recording = await record(); } catch { toolNote("The microphone could not be used."); listening = null; break; }
+      await new Promise((done) => { mine.wake = done; setTimeout(done, STRETCH_MS); });
+      takeDown(recording); // not waited for: the next stretch starts at once
+    }
+    show();
+  };
+  button.addEventListener("click", () => {
+    if (!data) return;
+    if (listening) { const was = listening; listening = null; was.wake?.(); show(); return; }
+    if (!net.online) { toolNote("Listening needs a connection. Type what was said on the Add step."); return; }
+    listening = {};
+    toolNote("");
+    show();
+    run(listening);
+  });
+  show();
+  box.replaceChildren(button, el("div", null, label, sub));
+}
+async function speakOut(text) {
+  stopPlaying();
+  toolNote(text);
+  try { await abilities.speak.online(text); }
+  catch (error) {
+    if (!error.offline) { toolNote(error.message); return; }
+    try { await abilities.speak.offline(text); } catch (again) { toolNote(`${text} (${again.message})`); }
+  }
 }
 async function sayWhatIsMissing() {
   if (!data) return;
@@ -183,15 +202,23 @@ async function sendLoose(file) {
     await loadWaiting();
   }
 }
+// An exported WhatsApp chat (the text file or the zip with its photos) as one more source.
+async function addChat(file) {
+  if (!file || !data) return;
+  toolNote("Reading the chat…");
+  try { await call(`/api/visits/${encodeURIComponent(data.id)}/chat`, { method: "POST", body: file, type: file.type || "application/octet-stream" }); toolNote("The chat is in. Working it out…"); }
+  catch (error) { toolNote(error.offline ? "A chat needs a connection." : error.message); }
+}
 async function drawDock() {
   const sample = await call("/api/samples").catch(() => ({ lines: [] }));
-  const snap = el("input", { type: "file", accept: "image/*", capture: "environment", class: "file", "aria-label": "Take a photo", onchange: () => { sendLoose(snap.files[0]); snap.value = ""; } });
-  $("dock").replaceChildren(
-    el("button", { class: "main", type: "button", id: "missing", onclick: sayWhatIsMissing }, icon("wave"), "Missing"),
-    el("label", null, icon("camera"), "Snap", snap),
-    sample.lines?.length ? el("button", { type: "button", onclick: () => playSample(sample.lines) }, icon("play"), "Sample")
-      : el("button", { type: "button", onclick: () => $("say-text").focus() }, icon("pen"), "Note"),
-    el("a", { id: "scan", href: data ? `plan.html?visit=${encodeURIComponent(data.id)}` : "plan.html" }, icon("cube"), "Scan"));
+  const snap = el("input", { type: "file", accept: "image/*", capture: "environment", class: "file", "aria-label": "Take any photo", onchange: () => { sendLoose(snap.files[0]); snap.value = ""; } });
+  const chat = el("input", { type: "file", accept: ".txt,.zip,text/plain,application/zip", class: "file", "aria-label": "Add a WhatsApp chat export", onchange: () => { addChat(chat.files[0]); chat.value = ""; } });
+  $("dock").replaceChildren(...[
+    el("label", { class: "main" }, icon("camera"), "Any photo", snap),
+    el("label", null, icon("chat"), "WhatsApp chat", chat),
+    el("button", { type: "button", id: "missing", onclick: sayWhatIsMissing }, icon("wave"), "Read it out"),
+    sample.lines?.length ? el("button", { type: "button", onclick: () => playSample(sample.lines) }, icon("play"), "Sample talk") : null,
+  ].filter(Boolean));
 }
 
 // ---- the connection ----
@@ -312,18 +339,81 @@ function drawStrip(result) {
 // The one card on the screen: a conflict first, then the next required answer, photo or signature.
 function drawNext(conflicts, things) {
   const steps = [...conflicts.map((c) => ({ id: `clash:${c.id}:${c.kind || "said"}`, clash: c })), ...things.map((t) => ({ id: t.id, thing: t }))];
-  const left = steps.filter((step) => !skipped.has(step.id)), step = left[0], box = $("next");
+  if (focus && !steps.some((step) => step.id === focus)) focus = null; // the thing that was picked is done
+  const left = steps.filter((step) => !skipped.has(step.id) || step.id === focus).sort((a, b) => (b.id === focus) - (a.id === focus));
+  const step = left[0], box = $("next");
+  badges.add = left.length;
   if (!step) {
     box.replaceChildren(el("div", { class: "next-done" }, icon("check", 28)),
-      el("h2", { text: steps.length ? `You skipped ${plural(steps.length, "thing", "things")}.` : "Everything is in." }),
-      steps.length ? el("button", { class: "btn act wide", type: "button", onclick: () => { skipped.clear(); draw(); }, text: "Go through them again" }) : el("p", { class: "note", text: "Nothing would bring you back." }));
+      el("h2", { text: steps.length ? `You skipped ${plural(steps.length, "thing", "things")}.` : "Nothing more to add." }),
+      steps.length ? el("button", { class: "btn act wide", type: "button", onclick: () => { skipped.clear(); draw(); }, text: "Go through them again" }) : el("p", { class: "note", text: "Everything the checklist needs is in." }));
     return;
   }
   const kind = step.clash ? "Two values do not match" : step.thing.kind === "photo" ? "Take this photo" : step.thing.kind === "sign" ? "Sign here" : "Ask this";
   box.replaceChildren(
     el("div", { class: "next-head" }, el("span", { class: "label", text: kind }), el("span", { class: "mono", text: `${left.length} left` })),
     step.clash ? clashCard(step.clash) : card(step.thing),
-    el("button", { class: "btn ghost act wide", type: "button", onclick: () => { skipped.add(step.id); draw(); }, text: "Skip for now" }));
+    el("button", { class: "btn ghost act wide", type: "button", onclick: () => { skipped.add(step.id); if (focus === step.id) focus = null; draw(); }, text: "Skip for now" }));
+}
+
+// ---- the four steps of a visit: talk, add, on site, finish ----
+const TABS = [["talk", "Talk", "mic"], ["add", "Add", "camera"], ["site", "On site", "cube"], ["done", "Finish", "check"]];
+const badges = {}, order = new Map(); // order: thing id -> when it was first seen as captured, 0 for what was there on opening
+let tab = "talk", focus = null, twinFor = null, seen = 0, opened = false;
+function drawTabs() {
+  $("tabs").replaceChildren(...TABS.map(([id, word, glyph]) => el("button", { type: "button", "aria-current": id === tab ? "step" : null, onclick: () => go(id) },
+    icon(glyph, 22), word, badges[id] ? el("b", { text: String(badges[id]) }) : null)));
+}
+function go(name) {
+  tab = name;
+  for (const [id] of TABS) $(`s-${id}`).hidden = id !== name;
+  drawTabs();
+  scrollTo(0, 0);
+  if (name === "site") showSite();
+}
+/** Opens the Add step with this thing as the one card. */
+function pick(id) { focus = id; skipped.delete(id); go("add"); draw(); }
+
+// On site: the model of the house, the map with the pin of where you are, and what is open closest to you.
+async function showSite() {
+  if (!data) return;
+  where?.map.redraw();
+  drawGuide();
+  if (twinFor === data.id) return;
+  twinFor = data.id;
+  await mountTwin($("twin"), data.id, pick).catch(() => false);
+}
+const sideOf = (bearing, heading) => { const turn = ((bearing - heading + 540) % 360) - 180; return Math.abs(turn) <= 35 ? "ahead of you" : Math.abs(turn) >= 145 ? "behind you" : turn > 0 ? "to your right" : "to your left"; };
+function drawGuide() {
+  const box = $("guide"), plan = where?.plan;
+  $("scan").href = data ? `plan.html?visit=${encodeURIComponent(data.id)}` : "plan.html";
+  $("scan").textContent = plan ? "Scan again or change the plan" : "Scan the house or add a plan";
+  if (!data) return;
+  if (!plan) {
+    box.replaceChildren(el("h2", { text: "No model of the house yet." }),
+      el("p", { class: "note", text: "Take a photo of a paper plan, load a 3D scan, or walk the rooms with the camera. The model then shows where everything on the checklist is, and where you are." }));
+    return;
+  }
+  const open = new Set(openThings(data.template, shownResult()).map((t) => t.id)), pins = (plan.pins || []).filter((p) => open.has(p.id));
+  const here = position && !position.cleared ? position : null;
+  if (!here) {
+    box.replaceChildren(el("h2", { text: "Where are you standing?" }),
+      el("p", { class: "note", text: `Tap the map on the spot. After that the phone follows you${pins.length ? `, and tells you which of the ${plural(pins.length, "open thing", "open things")} on the model is closest` : ""}.` }));
+    return;
+  }
+  const near = pins.map((p) => ({ p, far: Math.hypot(p.x - here.x, p.y - here.y) })).sort((a, b) => a.far - b.far)[0];
+  const room = here.roomName ? `You are in: ${here.roomName}` : "You are outside the rooms on the plan";
+  const way = near ? `${near.p.label}: ${near.far < 1.5 ? "right here" : `${Math.round(near.far)} m ${here.heading_deg != null ? sideOf(headingBetween(here, near.p), here.heading_deg) : "away"}`}.` : "Nothing on the model is open any more.";
+  const danger = alertText(here), why = reasonText(here);
+  box.replaceChildren(...[
+    el("span", { class: "label", text: "Guide" }), el("h2", { text: room }),
+    danger ? el("div", { class: "risk", role: "alert", text: danger }) : null,
+    el("p", { class: "way", text: near ? `Next: ${way}` : way }),
+    why ? el("p", { class: "note", text: why }) : null,
+    el("div", { class: "row" },
+      near ? el("button", { class: "btn act", type: "button", onclick: () => pick(near.p.id), text: "Do it now" }) : null,
+      el("button", { class: "btn ghost act", type: "button", onclick: () => speakOut(`${room}. ${near ? "Next: " : ""}${way}${danger ? " " + danger : ""}`), text: "Say it" })),
+  ].filter(Boolean));
 }
 
 function draw() {
@@ -334,21 +424,37 @@ function draw() {
   const kept = [...local].filter(([id, s]) => s.done && !known.has(id) && s.thing).map(([, s]) => ({ ...s.thing }));
   for (const t of things) mark(t.id, { thing: t });
   const required = things.filter((t) => t.required && t.kind !== "sign"), optional = things.filter((t) => !t.required && t.kind !== "sign"), signs = things.filter((t) => t.kind === "sign");
-  const shots = required.filter((t) => t.kind === "photo"), asks = required.filter((t) => t.kind !== "photo"), done = captured(result);
+  const shots = required.filter((t) => t.kind === "photo"), asks = required.filter((t) => t.kind !== "photo"), done = captured(result), ready = signs.filter((t) => t.signature?.state === "ready");
 
+  $("bar").style.width = `${Math.round(100 * done.length / Math.max(1, done.length + things.length))}%`;
+  $("title").textContent = $("visit").selectedOptions[0]?.textContent || "Visit";
+
+  // 1. Talk: what was heard, newest on top, and under it what is still missing
+  const fresh = new Set();
+  for (const [id] of done) if (!order.has(id)) { order.set(id, opened ? ++seen : 0); if (opened) fresh.add(id); }
+  const rows = [...done].sort((a, b) => order.get(b[0]) - order.get(a[0]));
+  const gotRow = ([id, label, value]) => el("div", { class: fresh.has(id) ? "flash" : "" }, el("span", { class: "tick" }, icon("check", 12)), el("span", { class: "grow", text: label }), el("span", { class: "val" }, el("span", { text: value })));
+  $("got-count").textContent = String(done.length);
+  $("got").replaceChildren(...(rows.length ? [...rows.slice(0, 5).map(gotRow), rows.length > 5 ? el("details", null, el("summary", { text: `Show all ${rows.length}` }), rows.slice(5).map(gotRow)) : ""]
+    : [el("div", { class: "empty", text: "Nothing yet. Tap the microphone and start talking." })]));
+  const lacking = [...(v.conflicts || []).map((c) => ({ id: `clash:${c.id}:${c.kind || "said"}`, glyph: "close", label: `${clean(c.label).replace(/\s*\(.*\)$/, "")}: two values do not match`, bad: true })),
+    ...asks.map((t) => ({ id: t.id, glyph: "chat", label: t.label, note: t.task?.state === "unclear" ? "unclear" : "" })), ...shots.map((t) => ({ id: t.id, glyph: "camera", label: t.label, note: "photo" }))];
+  $("missing-count").textContent = String(lacking.length);
+  $("missing").replaceChildren(...(lacking.length ? lacking.map((m) => el("button", { type: "button", class: m.bad ? "bad" : "", onclick: () => pick(m.id) },
+    el("span", { class: "what" }, icon(m.glyph, 16)), el("span", { class: "grow", text: m.label }), el("span", { class: "val" }, m.note ? el("span", { text: m.note }) : null, icon("chevron", 16))))
+    : [el("div", { class: "empty ok", text: "Nothing is missing." })]));
+
+  // 2. Add: one thing at a time
+  drawNext(v.conflicts || [], [...asks, ...shots, ...ready]);
+  drawStrip(result);
+
+  // 4. Finish: the verdict, the signatures, and the rest
   const box = $("verdict");
   box.replaceChildren(el("h2", { text: v.ready ? "Nothing would bring you back." : `${plural(v.blockers.length, "thing", "things")} would bring you back.` }),
     el("div", { class: "sub", text: [plural(asks.length, "answer", "answers"), plural(shots.length, "photo", "photos"), plural(signs.length, "signature", "signatures")].join(", ") + " open." }),
     data.stale ? el("div", { class: "sub", text: "As of the last time this phone was online." }) : "");
   box.dataset.state = v.ready ? "ready" : "blocked";
   $("clashes").replaceChildren(...(v.conflicts || []).map(clashCard));
-  $("bar").style.width = `${Math.round(100 * done.length / Math.max(1, done.length + things.length))}%`;
-  $("title").textContent = $("visit").selectedOptions[0]?.textContent || "Visit";
-  $("more-word").textContent = "Show everything";
-  drawNext(v.conflicts || [], [...asks, ...shots, ...signs.filter((t) => t.signature?.state === "ready")]);
-  drawStrip(result);
-  drawPlace();
-
   const group = (list) => {
     const out = [];
     let last = null, grid = null;
@@ -360,22 +466,18 @@ function draw() {
     }
     return out;
   };
-  const queued = mine(), keptShots = kept.filter((t) => t.kind === "photo");
+  const queued = mine();
   $("open").replaceChildren(
     queued.length ? el("section", { class: "queued" }, el("h2", { class: "part", text: "Waiting to be sent" }),
       queued.map((e) => el("div", { class: "wait", text: e.kind === "photo" ? `Photo: ${e.label}` : e.text }))) : "",
-    shots.length || keptShots.length ? el("section", null, el("h2", { class: "part" }, "Photo tasks", el("span", { class: "mono", text: `${shots.length} open` })),
-      el("div", { class: "tiles" }, [...shots, ...keptShots].map(card))) : "",
-    ...group([...asks, ...kept.filter((t) => t.kind !== "photo")]),
-    signs.length ? el("section", { class: "more" }, el("h2", { class: "part", text: "Signatures" }), signs.map(card)) : "",
-    optional.length ? el("details", { class: "more" }, el("summary", { text: `${optional.length} more, not required` }), group(optional)) : "",
-    !things.length && !kept.length ? el("p", { class: "calm", text: "Everything is in." }) : "",
-    done.length ? el("details", { class: "more" }, el("summary", { text: `Captured: ${done.length}` }),
-      el("div", { class: "rows" }, done.map(([id, label, value]) => el("a", { href: `index.html?visit=${encodeURIComponent(data.id)}&item=${encodeURIComponent(id)}` },
-        el("span", { text: label }), el("span", { class: "val" }, el("span", { text: value }), el("span", { class: "tick" }, icon("check", 12))))))) : "");
+    signs.length || kept.some((t) => t.kind === "sign") ? el("section", null, el("h2", { class: "part", text: "Signatures" }), [...signs, ...kept.filter((t) => t.kind === "sign")].map(card)) : "",
+    optional.length ? el("details", { class: "more" }, el("summary", { text: `${optional.length} more, not required` }), group(optional)) : "");
   $("full").href = `index.html?visit=${encodeURIComponent(data.id)}`;
-  const scan = $("scan");
-  if (scan) scan.href = `plan.html?visit=${encodeURIComponent(data.id)}`;
+  badges.done = ready.length;
+  drawTabs();
+  drawPlace();
+  if (tab === "site") drawGuide();
+  opened = true;
 }
 
 async function refresh() {
@@ -399,11 +501,13 @@ function listen(id) {
   if (events) events.close();
   events = new EventSource(`/api/visits/${encodeURIComponent(id)}/events`);
   events.addEventListener("result", () => { refresh().catch(() => {}); where?.refresh(); });
-  events.addEventListener("position", (message) => { position = JSON.parse(message.data); where?.onPosition(position); drawPlace(); });
+  events.addEventListener("position", (message) => { position = JSON.parse(message.data); where?.onPosition(position); $("twin").setMarker?.(position); drawPlace(); if (tab === "site") drawGuide(); });
 }
 
 async function open(id) {
-  data = null; position = null; local.clear(); skipped.clear();
+  data = null; position = null; local.clear(); skipped.clear(); order.clear();
+  focus = null; twinFor = null; seen = 0; opened = false; listening = null;
+  $("got").replaceChildren(); $("missing").replaceChildren(); $("twin").hidden = true;
   $("next").replaceChildren(el("h2", { text: "Reading the visit…" }));
   $("clashes").replaceChildren(); $("strip").replaceChildren();
   $("verdict").replaceChildren(el("h2", { text: "Reading the visit…" })); $("verdict").dataset.state = "";
@@ -415,6 +519,7 @@ async function open(id) {
   where = await mountWhere($("where"), id); // the map, when this visit has a floor plan or a scan
   position = where?.plan.position?.last || null;
   drawPlace();
+  if (tab === "site") showSite();
 }
 
 (async () => {
@@ -446,6 +551,7 @@ async function open(id) {
   watchConnection();
   drawMic();
   drawDock();
+  drawTabs();
   await loadWaiting();
   const wanted = new URLSearchParams(location.search).get("visit");
   if (visits.length) { select.value = visits.some((v) => v.id === wanted) ? wanted : visits.at(-1).id; await open(select.value); }
