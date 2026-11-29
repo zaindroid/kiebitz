@@ -1,7 +1,7 @@
 // Pins on the 3D model: where a photo or a finding of the checklist belongs in the house.
 // A pin is placed by rule (the meter cabinet goes where the plan says "Hall", the indoor unit where it
 // says "Boiler room") or by hand, and it carries the id of its checklist item so a tap can open it.
-import { placeOnPlan } from "../twin/plan.mjs";
+import { placeOnPlan, isRoom } from "../twin/plan.mjs";
 
 export const PIN_RULES = [
   { key: "meter", item: /open meter cabinet|meter cabinet number|service connection box/i, room: /hall|corridor|entrance|utility|cellar|basement|flur|keller/i, label: "Meter cabinet" },
@@ -15,7 +15,7 @@ export const PIN_RULES = [
  */
 export function planPins({ figure, result, manual = {} }) {
   const things = [...Object.values(result.slots || {}), ...Object.values(result.tasks || {})].filter((t) => !t.hidden);
-  const rooms = figure.parts.filter((p) => p.id !== "base");
+  const rooms = figure.parts.filter(isRoom);
   const done = (t) => t.state === "filled";
   const pins = [], perRoom = new Map();
   const add = (thing, at, roomId, label) => {

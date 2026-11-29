@@ -3,6 +3,7 @@
 //   - a photo that was just taken: a photo that fills the meter cabinet slot was taken at the meter cabinet
 // The decision model answers one closed question (which room of this plan, or not clear); code moves the
 // position only when it is sure enough, and the position keeps its reason: the line or the photo.
+import { isRoom } from "../twin/plan.mjs";
 import { lineOf } from "./passages.mjs";
 
 export const WHEREABOUTS = { lines: 6, sureFrom: 0.75 };
@@ -10,7 +11,7 @@ const NOT_CLEAR = "not_clear";
 
 /** The rooms of a plan as options of a choice question, keyed by room id. */
 export function roomQuestion(figure) {
-  const rooms = figure.parts.filter((p) => p.id !== "base");
+  const rooms = figure.parts.filter(isRoom);
   return { type: "choice", instructions: "Which room of the house are the people in at the end of this part of the conversation? Go only by what is said about where they are or where they are going right now.",
     criteria: { ...Object.fromEntries(rooms.map((r) => [r.id, r.name])), [NOT_CLEAR]: "It is not clear from this which room they are in." } };
 }
@@ -21,7 +22,7 @@ export function roomQuestion(figure) {
  * nothing is asked then.
  */
 export async function roomFromTalk({ figure, segments, decide, info = {} }) {
-  const rooms = figure.parts.filter((p) => p.id !== "base");
+  const rooms = figure.parts.filter(isRoom);
   if (!segments.length || !rooms.some((r) => !/^Room \d+$/.test(r.name))) return null;
   const last = segments.slice(-WHEREABOUTS.lines);
   const answers = await decide([{ type: "text", text: `Part of a site visit conversation.\n\n${last.map(lineOf).join("\n")}` }], { room: roomQuestion(figure) }, { ...info, pass: "whereabouts" });

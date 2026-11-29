@@ -169,3 +169,27 @@ test("server: rooms and doorways read off the plan by the vision model are what 
     } finally { await t2.close(); }
   } finally { await t.close(); }
 });
+
+test("server: with a figure writer the model is built in the background, and the quick reading is used when writing fails", async () => {
+  const { forTheApp, checkFigure } = await import("../twin/author.mjs");
+  const written = { title: "Two rooms", units: "m", parts: [
+    { id: "hall", name: "Hall", role: "Entrance.", labelAt: { x: 2, y: 1.5, z: 1 }, solids: [{ shape: "box", x: 0, y: 0, z: 0, w: 4, d: 3, h: 0.05, look: "floor" }] },
+    { id: "kitchen", name: "Kitchen", role: "Cooking.", solids: [{ shape: "box", x: 4.12, y: 0, z: 0, w: 3.88, d: 3, h: 0.05, look: "floor" }] },
+    { id: "walls", name: "Walls", role: "Walls.", solids: [{ shape: "box", x: 4, y: 0, z: 0.05, w: 0.12, d: 1, h: 2.5, look: "wall" }, { shape: "box", x: 4, y: 2, z: 0.05, w: 0.12, d: 1, h: 2.5, look: "wall" }] }] };
+  assert.equal(checkFigure(written).ok, true);
+  let fail = false;
+  const t = await startApp({ vectorise: async () => cleanSvg(SVG), authorPlan: async ({ title }) => { await new Promise((r) => setTimeout(r, 50)); if (fail) throw new Error("no figure"); return forTheApp(written, { title }); } });
+  try {
+    const post = async () => { const { data: { id } } = await t.call("/api/visits", { method: "POST", json: { name: "Flat" } }); return [id, await t.call(`/api/visits/${id}/plan?width=8`, { method: "POST", body: fakePhoto("flat plan"), headers: { "content-type": "image/jpeg" } })]; };
+    const [id, sent] = await post();
+    assert.deepEqual([sent.status, sent.data], [202, { building: true }]);
+    assert.equal((await t.call(`/api/visits/${id}/plan`)).data.build.state, "building");
+    const plan = await until(async () => { const p = (await t.call(`/api/visits/${id}/plan`)).data; return p.has && p; });
+    assert.deepEqual(plan.rooms.map((r) => [r.id, r.name]), [["room-1", "Hall"], ["room-2", "Kitchen"]]);   // walls are not a room
+    assert.equal((await t.call(`/api/visits/${id}/twin`)).status, 200);
+    fail = true;
+    const [other] = await post();
+    const fallback = await until(async () => { const p = (await t.call(`/api/visits/${other}/plan`)).data; return p.has && p; });
+    assert.ok(fallback.rooms.length >= 1);
+  } finally { await t.close(); }
+});

@@ -10,6 +10,9 @@
 // same file for the warp. The SVG is never put into a page: only numbers are read out of it.
 import { wallsFor, cleanOutline, checkDoorways } from "./walls.mjs";
 
+/** Rooms of a figure: the parts people, pins and names are placed in. Walls, furniture and the base are not. */
+export const isRoom = (part) => typeof part?.id === "string" && part.id.startsWith("room-");
+
 // ---- 2. warp ----
 /** Solves the 8 unknowns of the homography that maps the four `from` points onto the four `to` points. */
 export function homography(from, to) {
@@ -365,7 +368,7 @@ export function tracedFigure(rooms, { title = "Traced plan", margin = 0.5 } = {}
 /** Where a point of the flat picture (0 to 1) lies in the figure, and in which room. */
 export function placeOnPlan(figure, x, y) {
   const base = figure.parts.find((p) => p.id === "base").solids[0], at = [+(x * base.w).toFixed(2), +(y * base.d).toFixed(2)];
-  const room = figure.parts.find((p) => p.id !== "base" && inside(at, p.solids[0].points));
+  const room = figure.parts.find((p) => isRoom(p) && inside(at, p.solids[0].points));
   return { x: at[0], y: at[1], room: room?.id || null };
 }
 

@@ -14,7 +14,8 @@ import { parseChat, unzip, createWhatsApp, signedByVonage, sameSecret, missingRe
 import { sniff } from "./core/uploads.mjs";
 import { createLinks, createVerifier } from "./core/homeowner.mjs";
 import { createHash } from "node:crypto";
-import { svgPolygons, findRooms, planFigure, tracedFigure } from "./twin/plan.mjs";
+import { svgPolygons, findRooms, planFigure, tracedFigure, isRoom } from "./twin/plan.mjs";
+import { authorFigure, forTheApp } from "./twin/author.mjs";
 import { buildTwin } from "./twin/build-twin.mjs";
 import { planPins, suggestCorners, readPlan } from "./core/pins.mjs";
 import { nodeVectoriser } from "./core/vector.mjs";
@@ -84,7 +85,7 @@ const readJson = async (req, limit = 256 * 1024) => {
 // What stays reachable without the access key: the homeowner page with its files, and the webhooks.
 const OPEN_PATHS = /^\/(webhooks\/|h\/[A-Za-z0-9_-]{1,64}$|api\/h\/|api\/health$|(home\.js|dom\.js|icons\.js|styles\.css|visit\.css)$)/;
 
-export function createApp({ decide, generate = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", verifier = null, publicBase = "", vectorise = null, runlog = null, answersDir = join(ROOT, "data", "answers"), perMinute = LIMITS_PER_MINUTE, trustProxy = false, samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" , accessKey = ""}) {
+export function createApp({ authorPlan = null, decide, generate = null, listen = null, speak = null, whatsapp = null, signatureSecret = "", webhookSecret = "", verifier = null, publicBase = "", vectorise = null, runlog = null, answersDir = join(ROOT, "data", "answers"), perMinute = LIMITS_PER_MINUTE, trustProxy = false, samplesDir = join(ROOT, "data", "samples"), dataDir = join(ROOT, "data", "reonic"), visitsDir = join(ROOT, "data", "visits"), publicDir = join(ROOT, "public"), templateFile = "checklist.example.en.json" , accessKey = ""}) {
   const template = JSON.parse(readFileSync(join(dataDir, templateFile), "utf8"));
   const store = createStore({ dir: visitsDir, seedDir: dataDir });
   const items = flatten(template), partIds = new Set(items.filter((i) => i.type === "Image").flatMap((i) => i.parts.map((p) => p.id)));
@@ -435,8 +436,10 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       let labels = [];
       try { labels = JSON.parse(url.searchParams.get("labels") || "[]"); } catch { /* no labels */ }
       labels = (Array.isArray(labels) ? labels : []).filter((l) => typeof l?.name === "string" && Number.isFinite(l.x) && Number.isFinite(l.y)).slice(0, 30).map((l) => ({ name: l.name.slice(0, 40), x: l.x, y: l.y }));
-      // a vision model reads the rooms and doorways off the plan; the walls are traced at the same time, and
-      // the tracing is what the model is built from only when the reading did not give at least two rooms
+      // With a figure writer, the model is written with figure-kit by a vision model and checked by the kit.
+      // That takes minutes, so it is built in the background: the answer comes at once, and GET /plan tells
+      // when the model is there. If writing fails, the quick reading below is used instead.
+      const quick = async () => {
       const [svg, read] = await Promise.all([vectorise(`data:${type.mime};base64,${body.toString("base64")}`, { visit: id }), readPlan({ buf: body, mime: type.mime, generate, info: { visit: id } })]);
       const traced = svgPolygons(svg), { width, height } = traced;
       const scaled = ([x0, y0, x1, y1]) => [x0 * width, y0 * height, x1 * width, y1 * height];
@@ -445,8 +448,22 @@ export function createApp({ decide, generate = null, listen = null, speak = null
           rooms: read.rooms.map((r) => { const [x0, y0, x1, y1] = scaled(r.box); return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]; }) })
         : planFigure({ ...traced, rooms: findRooms(traced), widthMetres, labels, title: store.get(id).name });
       figure.doorways.read = read.rooms.length >= 2;
-      store.update(id, { plan: { figure, manual: {}, at: new Date().toISOString() } });
-      send(res, 201, { rooms: figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })), doorways: figure.doorways });
+      return figure;
+      };
+      const keep = (figure) => { store.update(id, { plan: { figure, manual: {}, at: new Date().toISOString() }, planBuild: null }); return figure; };
+      const answer = (figure) => ({ rooms: figure.parts.filter(isRoom).map((p) => ({ id: p.id, name: p.name, size: p.role })), ...(figure.doorways ? { doorways: figure.doorways } : {}) });
+      if (!authorPlan) return send(res, 201, answer(keep(await quick())));
+      store.update(id, { planBuild: { state: "building", at: new Date().toISOString() } });
+      send(res, 202, { building: true });
+      (async () => {
+        try { keep(await authorPlan({ buf: body, mime: type.mime, widthMetres, title: store.get(id).name, info: { visit: id } })); }
+        catch (error) {
+          quiet(error);
+          try { keep(await quick()); }
+          catch (again) { quiet(again); store.update(id, { planBuild: { state: "failed", error: again.plain ? again.message : "The model could not be made from this plan.", at: new Date().toISOString() } }); }
+        }
+        engine.touch(id).catch(quiet);
+      })();
     }],
     // a 3D scan of the house (OBJ or PLY from a scanner app) instead of a paper plan: the model is in real metres
     ["POST", /^\/api\/visits\/([a-z0-9-]+)\/scan$/, async (req, res, [id], url) => {
@@ -455,7 +472,7 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const { figure, info } = scanFigure(body, { up: ["x", "y", "z"].includes(up) ? up : null, title: visit.name });
       store.update(id, { plan: { figure, manual: {}, source: "scan", info, at: new Date().toISOString() } });
       forget(id);
-      send(res, 201, { ...info, rooms: figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })) });
+      send(res, 201, { ...info, rooms: figure.parts.filter(isRoom).map((p) => ({ id: p.id, name: p.name, size: p.role })) });
     }],
     // rooms traced corner by corner with the phone's camera: {rooms: [{name, points}]} in metres
     ["POST", /^\/api\/visits\/([a-z0-9-]+)\/plan\/trace$/, async (req, res, [id]) => {
@@ -463,14 +480,14 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       const figure = tracedFigure(json.rooms, { title: visit.name });
       store.update(id, { plan: { figure, manual: {}, source: "trace", at: new Date().toISOString() } });
       forget(id);
-      send(res, 201, { rooms: figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })) });
+      send(res, 201, { rooms: figure.parts.filter(isRoom).map((p) => ({ id: p.id, name: p.name, size: p.role })) });
     }],
     // a room's name: a scan has none, and the pins are placed by them ("Hall", "Boiler room", "Stairs")
     ["POST", /^\/api\/visits\/([a-z0-9-]+)\/plan\/room$/, async (req, res, [id]) => {
       const visit = store.get(id), json = await readJson(req, 2048);
       if (!visit.plan) throw fail(404, "This visit has no floor plan yet.");
       const name = String(json.name ?? "").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, 40);
-      const part = visit.plan.figure.parts.find((p) => p.id === json.id && p.id !== "base");
+      const part = visit.plan.figure.parts.find((p) => p.id === json.id && isRoom(p));
       if (!part || !name) throw fail(400, "Give a room of this plan and a name for it.");
       part.name = name;
       store.update(id, { plan: { ...visit.plan } });
@@ -484,9 +501,9 @@ export function createApp({ decide, generate = null, listen = null, speak = null
     }],
     ["GET", /^\/api\/visits\/([a-z0-9-]+)\/plan$/, async (req, res, [id]) => {
       const visit = store.get(id);
-      if (!visit.plan) return send(res, 200, { has: false, photo: visit.planPhoto?.file || null }); // a plan photo the customer sent waits for its corners
+      if (!visit.plan) return send(res, 200, { has: false, photo: visit.planPhoto?.file || null, ...(visit.planBuild ? { build: visit.planBuild } : {}) }); // a plan photo the customer sent waits for its corners
       const { result } = await engine.get(id);
-      send(res, 200, { has: true, source: visit.plan.source || "plan", rooms: visit.plan.figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })), outline: outlineOf(visit.plan.figure),
+      send(res, 200, { has: true, source: visit.plan.source || "plan", rooms: visit.plan.figure.parts.filter(isRoom).map((p) => ({ id: p.id, name: p.name, size: p.role })), outline: outlineOf(visit.plan.figure),
         ...planPins({ figure: visit.plan.figure, result, manual: visit.plan.manual }), position: positions.get(id) });
     }],
     ["POST", /^\/api\/visits\/([a-z0-9-]+)\/plan\/pin$/, async (req, res, [id]) => { // a pin placed by hand: {id, x, y} with x and y from 0 to 1 across the plan
@@ -675,10 +692,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const onCall = (row) => runlog.call(row);
   const { decide } = createDecider({ apiKey: env.GEMINI_API_KEY, onCall });
   const { generate } = createGenerator({ apiKey: env.GEMINI_API_KEY, onCall });
+  const { generate: generateLong } = createGenerator({ apiKey: env.GEMINI_API_KEY, onCall, timeoutMs: 600000, retries: 1 });
+  const authorPlan = env.GEMINI_API_KEY ? async ({ buf, mime, widthMetres, title, info }) => forTheApp((await authorFigure({ buf, mime, generate: generateLong, widthMetres, info })).figure, { title }) : null;
   const voice = env.GRADIUM_API_KEY ? { listen: createListener({ apiKey: env.GRADIUM_API_KEY, onCall }).listen, speak: createSpeaker({ apiKey: env.GRADIUM_API_KEY, onCall }).speak } : {};
   const port = Number(env.PORT) || 8787;
   const whatsapp = createWhatsApp({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET, from: env.VONAGE_WHATSAPP_NUMBER || "14157386102" }); // the number of Vonage's WhatsApp sandbox, unless another is set
-  const server = createServer(createApp({ decide, generate, ...voice, whatsapp, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "",
+  const server = createServer(createApp({ authorPlan, decide, generate, ...voice, whatsapp, signatureSecret: env.VONAGE_SIGNATURE_SECRET || "", webhookSecret: env.WEBHOOK_SECRET || "",
     verifier: createVerifier({ apiKey: env.VONAGE_API_KEY, apiSecret: env.VONAGE_API_SECRET }), publicBase: env.PUBLIC_BASE_URL || "",
     vectorise: env.F13_BASE_URL && env.F13_API_KEY ? nodeVectoriser(env, { onCall }).vectorise : null, runlog, trustProxy: env.TRUST_PROXY === "1", accessKey: env.APP_KEY || "" }));
   // only this machine can reach it unless HOST says otherwise (the Docker image sets HOST=0.0.0.0)

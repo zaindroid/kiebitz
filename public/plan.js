@@ -67,14 +67,29 @@ async function make() {
     // the room names were read in the photo; move their points into the flat picture
     const toFlat = homography(quad, [[0, 0], [flat.width, 0], [flat.width, flat.height], [0, flat.height]]);
     const moved = labels.map((l) => { const [x, y] = toFlat(l.x * w, l.y * h); return { name: l.name, x: +(x / flat.width).toFixed(4), y: +(y / flat.height).toFixed(4) }; }).filter((l) => l.x >= 0 && l.x <= 1 && l.y >= 0 && l.y <= 1);
-    $("make-note").textContent = "Reading the rooms and doorways off the plan. This takes about a minute…";
+    $("make-note").textContent = "Sending the plan…";
     const made = await api(`/api/visits/${encodeURIComponent(visit)}/plan?width=${encodeURIComponent($("width").value)}&labels=${encodeURIComponent(JSON.stringify(moved))}`, { method: "POST", body: blob, type: "image/jpeg" });
+    if (made.building) { await waitForModel(); return; }
     const d = made.doorways;
     const doors = !d ? "" : d.read ? ` ${d.fromWalls} doorways read from the plan, ${d.inWalls} of them open in the walls.` : ` Read from the traced walls: ${d.fromWalls} doorways.`;
     $("make-note").textContent = `${made.rooms.length} rooms: ${made.rooms.map((r) => `${r.name} (${r.size.replace("m2", "m²")})`).join(", ")}.${doors}`;
     await show();
   } catch (error) { $("make-note").textContent = error.message; }
   $("make").disabled = false;
+}
+// the model is built in the background: look every few seconds until it is there
+async function waitForModel() {
+  const started = Date.now();
+  for (;;) {
+    const minutes = Math.floor((Date.now() - started) / 60000);
+    $("make-note").textContent = `Building the 3D model from the plan${minutes ? ` (${minutes} min so far)` : ""}. This takes a few minutes. You can leave this page: the model appears on the visit when it is done.`;
+    await new Promise((done) => setTimeout(done, 4000));
+    let plan;
+    try { plan = await api(`/api/visits/${encodeURIComponent(visit)}/plan`); } catch { continue; }
+    if (plan.has) { $("make-note").textContent = `The model is ready: ${plan.rooms.length} rooms.`; await show(); return; }
+    if (plan.build?.state === "failed") { $("make-note").textContent = plan.build.error; return; }
+    if (Date.now() - started > 15 * 60000) { $("make-note").textContent = "This is taking unusually long. Look again later on the visit."; return; }
+  }
 }
 async function show() {
   const shown = await mountTwin($("twin"), visit, (id) => { location.href = `visit.html?visit=${encodeURIComponent(visit)}&item=${encodeURIComponent(id)}`; });

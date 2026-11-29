@@ -1,0 +1,50 @@
+{
+  "title": "Small clinic",
+  "subtitle": "Four rooms off one corridor. The entrance is at the front.",
+  "units": "ft",
+  "source": "A made-up layout that shows the room shape. Sizes are illustrative.",
+  "defaults": { "wall": 0.3, "wallHeight": 2.6, "floor": 0.2 },
+  "parts": [
+    {
+      "id": "reception", "name": "Reception", "size": "20 × 10 ft",
+      "role": "Where visitors arrive. The desk faces the entrance.",
+      "aliases": ["front desk", "lobby"],
+      "solids": [
+        { "shape": "room", "x": 0, "y": 20, "w": 20, "d": 10, "doors": [{ "side": "south", "at": 8, "w": 4 }, { "side": "north", "at": 8, "w": 4 }] },
+        { "shape": "box", "x": 3, "y": 23, "z": 0.2, "w": 6, "d": 2, "h": 3, "round": 0.8 }
+      ]
+    },
+    {
+      "id": "corridor", "name": "Corridor", "size": "4 × 20 ft",
+      "role": "Joins reception to every room.",
+      "solids": [{ "shape": "room", "x": 8, "y": 0, "w": 4, "d": 20, "wall": 0 }]
+    },
+    {
+      "id": "exam-1", "name": "Exam room 1", "size": "8 × 10 ft",
+      "role": "First consulting room, on the left.",
+      "solids": [{ "shape": "room", "x": 0, "y": 10, "w": 8, "d": 10, "doors": [{ "side": "east", "at": 3, "w": 3 }] }]
+    },
+    {
+      "id": "exam-2", "name": "Exam room 2", "size": "8 × 10 ft",
+      "role": "Second consulting room, on the right.",
+      "solids": [{ "shape": "room", "x": 12, "y": 10, "w": 8, "d": 10, "doors": [{ "side": "west", "at": 3, "w": 3 }] }]
+    },
+    {
+      "id": "lab", "name": "Lab", "size": "8 × 10 ft",
+      "role": "Tests and samples, at the back on the left.",
+      "solids": [{ "shape": "room", "x": 0, "y": 0, "w": 8, "d": 10, "doors": [{ "side": "east", "at": 4, "w": 3 }] }]
+    },
+    {
+      "id": "store", "name": "Store", "size": "8 × 10 ft",
+      "role": "Supplies, at the back on the right.",
+      "solids": [{ "shape": "room", "x": 12, "y": 0, "w": 8, "d": 10, "doors": [{ "side": "west", "at": 4, "w": 3 }] }]
+    }
+  ],
+  "flows": [{ "id": "visitor", "name": "Visitor path", "path": [[10, 31, 0.3], "reception", "corridor", "exam-1"] }],
+  "steps": [
+    { "title": "Arrive", "text": "Visitors come in at the front and check in at the desk.", "parts": ["reception"], "flows": ["visitor"] },
+    { "title": "Walk through", "text": "The corridor leads from reception to every room.", "parts": ["corridor"], "flows": ["visitor"], "view": "top" },
+    { "title": "Consult", "text": "The two exam rooms face each other across the corridor.", "parts": ["exam-1", "exam-2"] },
+    { "title": "Back of house", "text": "Lab and store sit at the back, away from visitors.", "parts": ["lab", "store"] }
+  ]
+}
