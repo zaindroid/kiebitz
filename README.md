@@ -8,6 +8,10 @@ Kiebitz is German for lapwing. "Kiebitzen" means looking over someone's shoulder
 
 Built for the Reonic track at BIG BERLIN HACK.
 
+**LiDAR scanning works only in the iPhone and iPad version of the app**, on a device with a LiDAR sensor. The
+web app does everything else in any phone browser, and takes the house as a scan file (OBJ or PLY), a photo
+of the floor plan, or rooms walked with the camera instead.
+
 ## Why it stands out
 
 - **Never invents a fact.** The model does not write into the checklist. Every value is tied by code to an
