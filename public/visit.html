@@ -19,6 +19,7 @@
     <p class="mono" id="place"></p>
   </div>
   <span class="pill" id="net" hidden></span>
+  <a class="pill" id="all" href="start.html">All visits</a>
 </header>
 <div class="progress slim" aria-hidden="true"><i id="bar"></i></div>
 <div class="toast" id="toast" role="status" hidden></div>
@@ -61,16 +62,16 @@
   <a class="btn ghost act wide" id="scan" href="plan.html">Scan the house or add a plan</a>
 </main>
 
-<!-- 4. Finish: the verdict and the signatures. -->
+<!-- 4. Finish: what is still open, and the signatures. -->
 <main class="screen" id="s-done" hidden>
   <section class="verdict" id="verdict"></section>
   <section class="clashes" id="clashes"></section>
   <div class="open" id="open"></div>
-  <div class="pick-visit">
+  <div class="pick-visit" hidden>
     <select id="visit" aria-label="Visit"></select>
     <button class="btn small" id="new" type="button">+ Visit</button>
   </div>
-  <footer class="foot"><a id="full" href="index.html">Full checklist</a> <button class="btn ghost small" id="offline" type="button">Work offline</button></footer>
+  <footer class="foot"><a id="full" href="index.html">Office view</a> <button class="btn ghost small" id="offline" type="button">Work offline</button></footer>
 </main>
 
 <nav class="tabs" id="tabs" aria-label="Steps of the visit"></nav>

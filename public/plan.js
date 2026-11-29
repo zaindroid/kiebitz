@@ -75,7 +75,7 @@ async function make() {
   $("make").disabled = false;
 }
 async function show() {
-  const shown = await mountTwin($("twin"), visit, (id) => { location.href = `index.html?visit=${encodeURIComponent(visit)}&item=${encodeURIComponent(id)}`; });
+  const shown = await mountTwin($("twin"), visit, (id) => { location.href = `visit.html?visit=${encodeURIComponent(visit)}&item=${encodeURIComponent(id)}`; });
   if (shown) $("twin").scrollIntoView({ behavior: "smooth", block: "start" });
   names();
 }
@@ -147,7 +147,7 @@ for (const tab of document.querySelectorAll(".modes button")) tab.addEventListen
 can.camera().then((ok) => { $("mode-walk").disabled = !ok; if (!ok) $("mode-walk").title = "This browser cannot track with its camera."; });
 $("reset").addEventListener("click", () => { corners = first.map((c) => [...c]); draw(); });
 $("mark").append(brand(32));
-$("back").href = `index.html?visit=${encodeURIComponent(visit)}`;
+$("back").href = `visit.html?visit=${encodeURIComponent(visit)}&tab=site`;
 (async () => {
   try { const { visits } = await api("/api/visits"); $("name").textContent = visits.find((v) => v.id === visit)?.name || "Unknown visit"; } catch { /* the name is only a label */ }
   show();

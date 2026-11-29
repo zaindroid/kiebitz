@@ -36,20 +36,28 @@ function codeStep(state, note = "") {
     box.addEventListener("paste", (event) => { const digits = (event.clipboardData?.getData("text") || "").replace(/\D/g, ""); if (digits) { event.preventDefault(); fill(digits, 0); } });
   });
   const hint = el("div", { class: "why", text: note });
-  const send = el("button", { class: "btn ghost act wide", type: "button", text: state.codeSent ? "Send a new code" : "Send the code", onclick: async () => {
-    send.disabled = true;
-    try { await ask("/code", { method: "POST" }); hint.textContent = "The code is on its way."; hint.className = "why"; send.textContent = "Send a new code"; } catch (error) { if ([404, 410, 423].includes(error.status)) return closed(error.message); hint.textContent = error.message; }
-    send.disabled = false;
-  } });
+  const sendCode = async (button) => {
+    button.disabled = true;
+    try { await ask("/code", { method: "POST" }); return codeStep({ ...state, codeSent: true }, "The code is on its way. It can take a minute."); }
+    catch (error) { if ([404, 410, 423].includes(error.status)) return closed(error.message); hint.textContent = error.message; hint.className = "why bad"; }
+    button.disabled = false;
+  };
+  if (!state.codeSent) { // nothing to type yet: one button
+    const first = el("button", { class: "btn act wide", type: "button", text: "Text me the code", onclick: () => sendCode(first) });
+    $("main").replaceChildren(el("article", { class: "card" }, el("div", { class: "card-head" }, el("h3", { text: "Your code" }), el("span", { class: "mono", text: `••• ${state.phoneEnd}` })), hint, first));
+    return;
+  }
+  const send = el("button", { class: "link quiet", type: "button", text: "Didn't get it? Send a new code", onclick: () => sendCode(send) });
   $("main").replaceChildren(el("article", { class: "card" },
-    el("div", { class: "card-head" }, el("h3", { text: "SMS code" }), el("span", { class: "mono", text: `••• ${state.phoneEnd}` })), hint,
+    el("div", { class: "card-head" }, el("h3", { text: "Type the code from the text message" }), el("span", { class: "mono", text: `••• ${state.phoneEnd}` })), hint,
     el("form", { onsubmit: async (event) => {
       event.preventDefault();
       if (code().length < 4) { hint.textContent = "Please enter all four digits."; hint.className = "why bad"; return; }
       try { session = (await ask("/verify", { method: "POST", json: { code: code() } })).session; sessionStorage.setItem(key, session); start(); }
       catch (error) { if ([404, 410, 423].includes(error.status)) return closed(error.message); hint.textContent = error.message; hint.className = "why bad"; for (const b of boxes) { b.value = ""; b.classList.remove("has"); } boxes[0].focus(); }
-    } }, el("div", { class: "digits" }, boxes), el("button", { class: "btn act wide", type: "submit", text: "Verify code" })),
-    el("div", { class: "row" }, send)));
+    } }, el("div", { class: "digits" }, boxes), el("button", { class: "btn act wide", type: "submit", text: "Continue" })),
+    el("div", { class: "row center" }, send)));
+  boxes[0].focus();
 }
 
 function photoCard(slot) {

@@ -53,6 +53,6 @@ async function standing(visit, pill) {
     return el("a", { href: to("visit.html", v.id) }, el("span", { text: v.name }), pill);
   }));
   $("links").replaceChildren(
-    el("a", { href: latest ? to("plan.html", latest.id) : "plan.html" }, icon("cube"), "3D studio"),
-    el("a", { href: latest ? to("index.html", latest.id) : "index.html" }, icon("list"), "Command center"));
+    el("a", { href: latest ? to("plan.html", latest.id) : "plan.html" }, icon("cube"), "Floor plan and 3D"),
+    el("a", { href: latest ? to("index.html", latest.id) : "index.html" }, icon("list"), "Office view"));
 })();

@@ -297,3 +297,11 @@ label.btn.act:focus-within{outline:2px solid var(--primary);outline-offset:2px}
 .src{flex:none;padding:3px 8px;border-radius:999px;font:600 10px/14px var(--sans);background:var(--soft);color:var(--muted);border:1px solid var(--line)}
 .src.booking{background:var(--primary-soft);color:var(--on-primary-soft);border-color:var(--primary-soft)}
 .src.whatsapp{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-bg)}
+
+.appbar #all{text-decoration:none;color:var(--ink);flex:none}
+.screen .verdict+.clashes:empty+.open>.btn.act{margin-top:0}
+#s-done .open>.btn.act{margin:4px 0 8px}
+.row.center{justify-content:center}
+.link.quiet{color:var(--muted);font:600 12px/16px var(--sans);text-decoration:underline;background:none;border:0;cursor:pointer;min-height:40px}
+.came .note:empty{display:none}
+.card .card-head+.btn.act,.card .card-head+.why:empty+.btn.act{margin-top:12px}

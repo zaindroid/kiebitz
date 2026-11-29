@@ -214,10 +214,10 @@ async function drawDock() {
   const snap = el("input", { type: "file", accept: "image/*", capture: "environment", class: "file", "aria-label": "Take any photo", onchange: () => { sendLoose(snap.files[0]); snap.value = ""; } });
   const chat = el("input", { type: "file", accept: ".txt,.zip,text/plain,application/zip", class: "file", "aria-label": "Add a WhatsApp chat export", onchange: () => { addChat(chat.files[0]); chat.value = ""; } });
   $("dock").replaceChildren(...[
-    el("label", { class: "main" }, icon("camera"), "Any photo", snap),
-    el("label", null, icon("chat"), "WhatsApp chat", chat),
-    el("button", { type: "button", id: "missing", onclick: sayWhatIsMissing }, icon("wave"), "Read it out"),
-    sample.lines?.length ? el("button", { type: "button", onclick: () => playSample(sample.lines) }, icon("play"), "Sample talk") : null,
+    el("label", { class: "main" }, icon("camera"), "Take a photo", snap),
+    el("label", null, icon("chat"), "Import a chat", chat),
+    el("button", { type: "button", id: "missing", onclick: sayWhatIsMissing }, icon("wave"), "Hear what's left"),
+    sample.lines?.length ? el("button", { type: "button", onclick: () => playSample(sample.lines) }, icon("play"), "Demo talk") : null,
   ].filter(Boolean));
 }
 
@@ -401,7 +401,7 @@ function drawGuide() {
   const here = position && !position.cleared ? position : null;
   if (!here) {
     box.replaceChildren(el("h2", { text: "Where are you standing?" }),
-      el("p", { class: "note", text: `Tap the map on the spot. After that the phone follows you${pins.length ? `, and tells you which of the ${plural(pins.length, "open thing", "open things")} on the model is closest` : ""}.` }));
+      el("p", { class: "note", text: `Tap that spot on the map below.${pins.length ? ` Then you see which of the ${plural(pins.length, "open thing", "open things")} is closest.` : ""}` }));
     return;
   }
   const near = pins.map((p) => ({ p, far: Math.hypot(p.x - here.x, p.y - here.y) })).sort((a, b) => a.far - b.far)[0];
@@ -489,16 +489,18 @@ function draw() {
     el("span", { class: "grow" }, el("span", { class: "said-what", text: label }), el("span", { class: "said-value", text: value })), el("span", { class: `src ${source}`, text: SOURCES[source] }));
   // where it all came from: before the visit (booking, WhatsApp) and on site
   const from = (source) => done.filter((row) => row[3] === source).length;
+  $("sources").hidden = !done.length; // three zeros say nothing
   $("sources").replaceChildren(...["booking", "whatsapp", "site"].map((source) => el("div", { class: source }, el("b", { text: String(from(source)) }), el("span", { text: SOURCES[source] }))));
-  $("before").textContent = !done.length ? "Nothing is in yet. Tap the microphone and talk; the list fills itself."
+  $("before").textContent = !done.length ? ""
     : from("booking") + from("whatsapp") ? `${from("booking") + from("whatsapp")} of ${done.length + lacking.length} came in before the visit. ${lacking.length ? `${lacking.length} still to get here.` : "Nothing is left to get."}`
       : `${lacking.length ? `${lacking.length} still to get.` : "Nothing is left to get."}`;
   $("got-count").textContent = String(done.length);
   $("got").replaceChildren(...(rows.length ? [...rows.slice(0, 8).map(gotRow), rows.length > 8 ? el("details", null, el("summary", { text: `Show all ${rows.length}` }), rows.slice(8).map(gotRow)) : ""]
     : [el("div", { class: "empty", text: "Nothing yet. Tap the microphone and start talking." })]));
   $("missing-count").textContent = String(lacking.length);
-  $("missing").replaceChildren(...(lacking.length ? lacking.map((m) => el("button", { type: "button", class: m.bad ? "bad" : "", onclick: () => pick(m.id) },
-    el("span", { class: "cross" }, icon("close", 12)), el("span", { class: "grow", text: m.label }), el("span", { class: "val" }, el("span", { text: m.note || (m.glyph === "camera" ? "photo" : "") }), icon("chevron", 16))))
+  const missingRow = (m) => el("button", { type: "button", class: m.bad ? "bad" : "", onclick: () => pick(m.id) },
+    el("span", { class: "cross" }, icon("close", 12)), el("span", { class: "grow", text: m.label }), el("span", { class: "val" }, el("span", { text: m.note || (m.glyph === "camera" ? "photo" : "") }), icon("chevron", 16)));
+  $("missing").replaceChildren(...(lacking.length ? [...lacking.slice(0, 6).map(missingRow), lacking.length > 6 ? el("details", null, el("summary", { text: `Show all ${lacking.length}` }), lacking.slice(6).map(missingRow)) : ""]
     : [el("div", { class: "empty ok", text: "Nothing is missing." })]));
 
   // 2. Add: one thing at a time
@@ -509,7 +511,7 @@ function draw() {
   // 4. Finish: the verdict, the signatures, and the rest
   const box = $("verdict");
   box.replaceChildren(el("h2", { text: v.ready ? "Nothing would bring you back." : `${plural(v.blockers.length, "thing", "things")} would bring you back.` }),
-    el("div", { class: "sub", text: [plural(asks.length, "answer", "answers"), plural(shots.length, "photo", "photos"), plural(signs.length, "signature", "signatures")].join(", ") + " open." }),
+    el("div", { class: "sub", text: `Still to get: ${plural(asks.length, "answer", "answers")} and ${plural(shots.length, "photo", "photo" + "s")}.${signs.length ? ` Then ${plural(signs.length, "signature", "signatures")}.` : ""}` }),
     data.stale ? el("div", { class: "sub", text: "As of the last time this phone was online." }) : "");
   box.dataset.state = v.ready ? "ready" : "blocked";
   $("clashes").replaceChildren(...(v.conflicts || []).map(clashCard));
@@ -528,8 +530,10 @@ function draw() {
   $("open").replaceChildren(
     queued.length ? el("section", { class: "queued" }, el("h2", { class: "part", text: "Waiting to be sent" }),
       queued.map((e) => el("div", { class: "wait", text: e.kind === "photo" ? `Photo: ${e.label}` : e.text }))) : "",
-    signs.length || kept.some((t) => t.kind === "sign") ? el("section", null, el("h2", { class: "part", text: "Signatures" }), [...signs, ...kept.filter((t) => t.kind === "sign")].map(card)) : "",
-    optional.length ? el("details", { class: "more" }, el("summary", { text: `${optional.length} more, not required` }), group(optional)) : "");
+    v.ready ? "" : el("button", { class: "btn act wide", type: "button", onclick: () => go("add"), text: `Get the ${plural(asks.length + shots.length, "missing thing", "missing things")}` }),
+    ready.length || kept.some((t) => t.kind === "sign") ? el("section", null, el("h2", { class: "part", text: "Ready to sign" }), [...ready, ...kept.filter((t) => t.kind === "sign")].map(card)) : "",
+    signs.length > ready.length ? el("div", { class: "card lock" }, el("h3", { text: `${plural(signs.length - ready.length, "signature", "signatures")} open up when everything before them is in.` }), el("span", { class: "pill" }, icon("lock", 12), "Later")) : "",
+    optional.length ? el("details", { class: "more" }, el("summary", { text: `Optional extras (${optional.length})` }), group(optional)) : "");
   $("full").href = `index.html?visit=${encodeURIComponent(data.id)}`;
   badges.done = ready.length;
   drawTabs();
@@ -660,6 +664,8 @@ async function open(id) {
     select.value = visits.some((v) => v.id === wanted) ? wanted : visits.at(-1).id;
     await open(select.value);
     if (play) playDemo(select.value); // "Try the demo" on the start page
+    else if (asked.get("item")) pick(asked.get("item")); // a pin tapped on the plan page
+    else if (["talk", "add", "site", "done"].includes(asked.get("tab"))) go(asked.get("tab"));
   }
   else $("verdict").replaceChildren(el("h2", { text: "No visits on this phone yet." }), el("div", { class: "sub", text: "Open the page once with a connection." }));
   flush();

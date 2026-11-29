@@ -259,7 +259,7 @@ const segBadge = (info) => [`badge ${info.ready ? "ok" : "quiet"}`, info.ready ?
 const timingText = (data) => `${data.result.counts.questions} questions, ${data.result.counts.passages} passages, ${data.seconds}s`;
 
 function render(data) {
-  $("timing").textContent = data.live ? "" : timingText(data);
+  $("timing").textContent = "";
   if (data.live) renderLiveVerdict(data); else renderVerdict(data);
 
   const used = usedLines(data);
@@ -290,7 +290,6 @@ function update(data, changed) {
   current = data;
   if (!before || JSON.stringify(before.result.hiddenItems) !== JSON.stringify(data.result.hiddenItems)) render(data); // items appeared or went away
   else {
-    $("timing").textContent = timingText(data);
     renderVerdict(data);
     for (const block of data.template.blocks) for (const segment of block.segments) for (const item of segment.items) {
       const node = document.querySelector(`[data-item="${CSS.escape(item.id)}"]`);

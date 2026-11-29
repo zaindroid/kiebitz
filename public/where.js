@@ -49,7 +49,7 @@ export async function mountWhere(box, visitId) {
   } });
   map.setPins(plan.pins);
   map.setPosition(last, plan.position?.trail);
-  say(whereText(last) || "Tap the map where you are standing.");
+  say(whereText(last));
 
   // ---- the sample walk ----
   function stopWalk() { if (walking) { clearTimeout(walking.timer); walking = null; buttons(); } }
@@ -95,12 +95,12 @@ export async function mountWhere(box, visitId) {
       !following && ready ? button(askFacing ? "Now tap where you are looking" : "Set which way I face", () => { askFacing = !askFacing; hint.textContent = askFacing ? "Tap a spot on the map in the direction you are facing." : ""; buttons(); }) : null,
       !following && ready && cameraOk ? button("Follow me with the camera", () => follow("camera")) : null,
       !following && ready && can.steps() ? button("Follow me by my steps", () => follow("steps")) : null,
-      !following ? button(walking ? "Stop the walk" : "Play sample walk", playWalk) : null,
-      !following ? button("Hide me", () => { stopWalk(); start.x = start.y = null; send({ clear: true }); buttons(); }) : null].filter(Boolean));
+      !following ? button(walking ? "Stop the demo walk" : "Demo walk", playWalk) : null,
+      !following && ready ? button("Remove my dot", () => { stopWalk(); start.x = start.y = null; send({ clear: true }); buttons(); }) : null].filter(Boolean));
   }
   buttons();
   tell(last);
-  box.replaceChildren(el("h2", { class: "part", text: "Where you are" }), holder, warn, status, why, hint, tools);
+  box.replaceChildren(el("h2", { class: "part", text: "Map" }), holder, warn, status, why, hint, tools);
   box.hidden = false;
   map.redraw();
 
@@ -108,7 +108,7 @@ export async function mountWhere(box, visitId) {
     plan, map,
     onPosition(position) {
       map.setPosition(position);
-      say(whereText(position) || "Tap the map where you are standing.");
+      say(whereText(position));
       tell(position);
       if (position?.cleared) warn.hidden = true;
       // what was said or photographed knows better than counted steps: the step counter goes on from there
