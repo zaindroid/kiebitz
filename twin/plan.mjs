@@ -324,6 +324,7 @@ const FLOORS = ["#d9e4f2", "#dcebdc", "#f1e7c9", "#efd9d3", "#e1e4ea", "#e9e5da"
  * ({name, x, y} with x and y from 0 to 1), and a room takes the name whose point lies inside it.
  */
 export function planFigure({ width, height, rooms, widthMetres = 10, labels = [], names = [], title = "Floor plan", openings = rooms.openings || [], doors = [] }) {
+  // `openings` are the doorways of the plan, [x0, y0, x1, y1] in its units: read off it, or the gaps of its traced walls
   if (!rooms.length) throw Object.assign(new Error("No rooms were found in this plan."), { status: 422, plain: true });
   const k = widthMetres / width, r2 = (v) => +(v * k).toFixed(2);
   // the doorways: those in the drawn walls, checked against the doors a vision model sees ({x, y} from 0 to 1)

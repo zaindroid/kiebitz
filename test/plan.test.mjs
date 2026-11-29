@@ -149,3 +149,23 @@ test("rooms from walls: door openings are closed, walls run on to the edge, and 
   assert.equal(findRooms(traced).length, 3);
   assert.equal(findRooms(svgPolygons(SVG)).length, 2);                      // no light and dark walls to go by: the room shapes are used
 });
+
+test("server: rooms and doorways read off the plan by the vision model are what the model is built from", async () => {
+  // two rooms side by side, read as rectangles, with a doorway in the wall between them
+  const read = { rooms: [{ name: "Kitchen", x0: 0.05, y0: 0.1, x1: 0.48, y1: 0.9 }, { name: "Hall", x0: 0.5, y0: 0.1, x1: 0.95, y1: 0.9 }, { name: "Speck", x0: 0.1, y0: 0.1, x1: 0.11, y1: 0.11 }],
+    doors: [{ x0: 0.47, y0: 0.45, x1: 0.51, y1: 0.55 }] };
+  const t = await startApp({ vectorise: async () => cleanSvg(SVG), generate: async ({ schema }) => (schema.properties.doors ? read : {}) });
+  try {
+    const { data: { id } } = await t.call("/api/visits", { method: "POST", json: {} });
+    const made = await t.call(`/api/visits/${id}/plan?width=10`, { method: "POST", body: fakePhoto("flat plan"), headers: { "content-type": "image/jpeg" } });
+    assert.deepEqual([made.status, made.data.rooms.map((r) => r.name)], [201, ["Kitchen", "Hall"]]);   // the speck is too small to be a room
+    assert.deepEqual([made.data.doorways.read, made.data.doorways.fromWalls, made.data.doorways.inWalls], [true, 1, 1]);
+    // the vision model gives nothing: the traced walls are used instead
+    const t2 = await startApp({ vectorise: async () => cleanSvg(SVG), generate: async () => ({}) });
+    try {
+      const { data: { id: other } } = await t2.call("/api/visits", { method: "POST", json: {} });
+      const traced = await t2.call(`/api/visits/${other}/plan?width=10`, { method: "POST", body: fakePhoto("flat plan"), headers: { "content-type": "image/jpeg" } });
+      assert.deepEqual([traced.status, traced.data.doorways.read], [201, false]);
+    } finally { await t2.close(); }
+  } finally { await t.close(); }
+});

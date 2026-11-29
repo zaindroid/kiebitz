@@ -16,7 +16,7 @@ import { createLinks, createVerifier } from "./core/homeowner.mjs";
 import { createHash } from "node:crypto";
 import { svgPolygons, findRooms, planFigure, tracedFigure } from "./twin/plan.mjs";
 import { buildTwin } from "./twin/build-twin.mjs";
-import { planPins, suggestCorners, readDoors } from "./core/pins.mjs";
+import { planPins, suggestCorners, readPlan } from "./core/pins.mjs";
 import { nodeVectoriser } from "./core/vector.mjs";
 import { createRunLog } from "./core/runlog.mjs";
 import { createPositions, locate, outlineOf, SOURCES } from "./core/position.mjs";
@@ -435,10 +435,16 @@ export function createApp({ decide, generate = null, listen = null, speak = null
       let labels = [];
       try { labels = JSON.parse(url.searchParams.get("labels") || "[]"); } catch { /* no labels */ }
       labels = (Array.isArray(labels) ? labels : []).filter((l) => typeof l?.name === "string" && Number.isFinite(l.x) && Number.isFinite(l.y)).slice(0, 30).map((l) => ({ name: l.name.slice(0, 40), x: l.x, y: l.y }));
-      // the walls are traced, and at the same time a vision model says where it sees doors: the two are compared
-      const [svg, doors] = await Promise.all([vectorise(`data:${type.mime};base64,${body.toString("base64")}`, { visit: id }), readDoors({ buf: body, mime: type.mime, generate, info: { visit: id } })]);
-      const traced = svgPolygons(svg);
-      const figure = planFigure({ ...traced, rooms: findRooms(traced), widthMetres, labels, doors, title: store.get(id).name });
+      // a vision model reads the rooms and doorways off the plan; the walls are traced at the same time, and
+      // the tracing is what the model is built from only when the reading did not give at least two rooms
+      const [svg, read] = await Promise.all([vectorise(`data:${type.mime};base64,${body.toString("base64")}`, { visit: id }), readPlan({ buf: body, mime: type.mime, generate, info: { visit: id } })]);
+      const traced = svgPolygons(svg), { width, height } = traced;
+      const scaled = ([x0, y0, x1, y1]) => [x0 * width, y0 * height, x1 * width, y1 * height];
+      const figure = read.rooms.length >= 2
+        ? planFigure({ width, height, widthMetres, title: store.get(id).name, names: read.rooms.map((r) => r.name), openings: read.doors.map(scaled),
+          rooms: read.rooms.map((r) => { const [x0, y0, x1, y1] = scaled(r.box); return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]; }) })
+        : planFigure({ ...traced, rooms: findRooms(traced), widthMetres, labels, title: store.get(id).name });
+      figure.doorways.read = read.rooms.length >= 2;
       store.update(id, { plan: { figure, manual: {}, at: new Date().toISOString() } });
       send(res, 201, { rooms: figure.parts.filter((p) => p.id !== "base").map((p) => ({ id: p.id, name: p.name, size: p.role })), doorways: figure.doorways });
     }],

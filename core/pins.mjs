@@ -74,22 +74,32 @@ export async function suggestCorners({ buf, mime, generate, info = {} }) {
   return { corners: [...round.slice(first), ...round.slice(0, first)], labels, guessed: true };
 }
 
-const DOORS_SCHEMA = { type: "OBJECT", required: ["doors"], properties: {
-  doors: { type: "ARRAY", items: { type: "OBJECT", required: ["x", "y"], properties: { x: { type: "NUMBER" }, y: { type: "NUMBER" } } } } } };
-const DOORS_ASK = "This is a floor plan, flattened so that it fills the picture. Find every door drawn on it: a gap in a wall, "
-  + "usually with a door leaf and the arc it swings through. Give the middle of each doorway, where it passes through the wall, "
-  + "as fractions of the picture from 0 to 1: x across from the left, y down from the top. Include the front door and doors between rooms. "
-  + "Do not list windows, and do not guess: leave out anything you are not sure is a door.";
+const NUM = { type: "NUMBER" }, BOX = ["x0", "y0", "x1", "y1"];
+const PLAN_SCHEMA = { type: "OBJECT", required: ["rooms", "doors"], properties: {
+  rooms: { type: "ARRAY", items: { type: "OBJECT", required: ["name", ...BOX], properties: { name: { type: "STRING" }, x0: NUM, y0: NUM, x1: NUM, y1: NUM } } },
+  doors: { type: "ARRAY", items: { type: "OBJECT", required: BOX, properties: { x0: NUM, y0: NUM, x1: NUM, y1: NUM } } } } };
+const PLAN_ASK = "This is an architectural floor plan, flattened so that it fills the picture. For every enclosed room or clearly bounded area "
+  + "(including passages, bathrooms, stairs and the reception), give its name as printed on the plan (or a short description if it has none) "
+  + "and the rectangle of its floor inside the walls, as fractions of the picture from 0 to 1: x0 and x1 across from the left, y0 and y1 down from the top. "
+  + "Follow the wall lines exactly; neighbouring rooms meet at the wall between them. "
+  + "Then list every doorway or opening in a wall: the small rectangle of the gap in the wall itself, in the same fractions. "
+  + "Also list as openings the places where two of those areas meet with no wall drawn between them (for example where a passage opens into a hall or a waiting area): the whole length of that boundary, as a thin rectangle. "
+  + "Ignore furniture, chairs, desks, text and dimension lines. Do not list windows.";
 
 /**
- * The flattened plan -> the doors a vision model sees on it, [{x, y}] as fractions of the picture.
- * Used to check the doorways found in the drawn walls; when the model cannot be reached the list is empty.
+ * The flattened plan -> what a vision model reads on it: {rooms: [{name, box}], doors: [box]}, each box
+ * [x0, y0, x1, y1] as fractions of the picture. Rooms come out in the shape the plan draws them, named as
+ * printed, and the doorways where the plan has gaps in its walls. Empty lists when the model cannot be reached.
  */
-export async function readDoors({ buf, mime, generate, info = {} }) {
-  if (!generate) return [];
-  try {
-    const answer = await generate({ model: "gemini-4-hydrogen", parts: [{ text: DOORS_ASK }, { inlineData: { mimeType: mime, data: buf.toString("base64") } }], schema: DOORS_SCHEMA, info: { ...info, pass: "plan-doors" } });
-    const ok = (v) => typeof v === "number" && v >= 0 && v <= 1;
-    return (Array.isArray(answer?.doors) ? answer.doors : []).filter((d) => ok(d?.x) && ok(d?.y)).slice(0, 60).map((d) => ({ x: d.x, y: d.y }));
-  } catch { return []; }
+export async function readPlan({ buf, mime, generate, info = {} }) {
+  const none = { rooms: [], doors: [] };
+  if (!generate) return none;
+  let answer;
+  try { answer = await generate({ model: "gemini-4-hydrogen", parts: [{ text: PLAN_ASK }, { inlineData: { mimeType: mime, data: buf.toString("base64") } }], schema: PLAN_SCHEMA, info: { ...info, pass: "plan-read" } }); }
+  catch { return none; }
+  const box = (b) => { const v = BOX.map((k) => b?.[k]); if (!v.every((n) => typeof n === "number" && n >= -0.01 && n <= 1.01)) return null; const [x0, y0, x1, y1] = v.map((n) => Math.min(1, Math.max(0, n))); return x1 > x0 && y1 > y0 ? [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)] : null; };
+  const rooms = (Array.isArray(answer?.rooms) ? answer.rooms : []).map((r) => ({ name: String(r?.name ?? "").replace(/[<>]/g, "").trim().slice(0, 40), box: box(r) }))
+    .filter((r) => r.box && (r.box[2] - r.box[0]) * (r.box[3] - r.box[1]) >= 0.0008).slice(0, 40);
+  const doors = (Array.isArray(answer?.doors) ? answer.doors : []).map(box).filter(Boolean).slice(0, 80);
+  return { rooms, doors };
 }

@@ -67,10 +67,10 @@ async function make() {
     // the room names were read in the photo; move their points into the flat picture
     const toFlat = homography(quad, [[0, 0], [flat.width, 0], [flat.width, flat.height], [0, flat.height]]);
     const moved = labels.map((l) => { const [x, y] = toFlat(l.x * w, l.y * h); return { name: l.name, x: +(x / flat.width).toFixed(4), y: +(y / flat.height).toFixed(4) }; }).filter((l) => l.x >= 0 && l.x <= 1 && l.y >= 0 && l.y <= 1);
-    $("make-note").textContent = "Tracing the walls and rooms. This takes a moment…";
+    $("make-note").textContent = "Reading the rooms and doorways off the plan. This takes about a minute…";
     const made = await api(`/api/visits/${encodeURIComponent(visit)}/plan?width=${encodeURIComponent($("width").value)}&labels=${encodeURIComponent(JSON.stringify(moved))}`, { method: "POST", body: blob, type: "image/jpeg" });
     const d = made.doorways;
-    const doors = !d ? "" : d.seen ? ` ${d.fromWalls + d.onlySeen} doorways: ${d.confirmed} in the walls and confirmed by the door check, ${d.onlyInWalls} only in the walls, ${d.onlySeen} only seen by the door check.` : ` ${d.fromWalls} doorways in the walls. The door check could not be done.`;
+    const doors = !d ? "" : d.read ? ` ${d.fromWalls} doorways read from the plan, ${d.inWalls} of them open in the walls.` : ` Read from the traced walls: ${d.fromWalls} doorways.`;
     $("make-note").textContent = `${made.rooms.length} rooms: ${made.rooms.map((r) => `${r.name} (${r.size.replace("m2", "m²")})`).join(", ")}.${doors}`;
     await show();
   } catch (error) { $("make-note").textContent = error.message; }
